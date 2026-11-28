@@ -598,16 +598,13 @@ function _compile_component_system(
     simplify::Bool=true,
 )
     env = Dict{Symbol,Any}(:pi => Float64(pi), :t => t)
-    param_syms = Any[]
+    param_syms = Num[]
     for p in comp.params
         val = if haskey(param_overrides, p.name)
             ov_str = param_overrides[p.name]
             ov_env = isempty(parent_env) ? env : parent_env
-            try
-                _eval_ast(Meta.parse(ov_str), ov_env)
-            catch
-                parse(Float64, ov_str)
-            end
+            parsed = Meta.parse(ov_str)
+            parsed isa Real ? Float64(parsed) : _eval_ast(parsed, ov_env)
         elseif p.default_expr !== nothing
             _eval_ast(Meta.parse(p.default_expr), env)
         else
@@ -618,7 +615,7 @@ function _compile_component_system(
         push!(param_syms, ps)
     end
 
-    var_syms = Any[]
+    var_syms = Num[]
     for v in comp.vars
         if haskey(comp.initials, v.name)
             iv = _eval_ast(Meta.parse(comp.initials[v.name]), env)
@@ -732,7 +729,7 @@ function _expr_to_q16_rust(expr, sorted_states::Vector{Symbol}, sorted_params::V
         elseif op == :/
             num = _expr_to_q16_rust(args[1], sorted_states, sorted_params)
             den = _expr_to_q16_rust(args[2], sorted_states, sorted_params)
-            return "((((($num) as i128) << 16) / (($den) as i128).max(1)) as i64)"
+            return "((((($num) as i128) << 16) / (if ($den) == 0 { 1i128 } else { ($den) as i128 })) as i64)"
         end
     end
     error("unsupported Q16.16 Rust expression: $(expr)")
@@ -798,19 +795,27 @@ function simulate_q16_euler(
     dt::Float64,
     steps::Int,
 )::Vector{Vector{Float64}}
-    state_q16 = Int64[round(Int64, s * 65536.0) for s in state0]
+    n = length(state0)
+    state_q16 = Vector{Int64}(undef, n)
+    @inbounds for j in 1:n
+        state_q16[j] = round(Int64, state0[j] * 65536.0)
+    end
     params_q16 = Int64[round(Int64, p * 65536.0) for p in params]
-    dt_q16 = Int64(round(Int64, dt * 65536.0))
+    dt_q16 = Int128(round(Int64, dt * 65536.0))
+    inv_q16 = 1.0 / 65536.0
 
-    traj = Vector{Vector{Float64}}(undef, steps + 1)
-    traj[1] = Float64.(state_q16) ./ 65536.0
-    for k in 1:steps
-        d_q16::Vector{Int64} = rhs_q16_fn(state_q16, params_q16)
-        for j in eachindex(state_q16)
-            delta = Int64((Int128(d_q16[j]) * Int128(dt_q16)) >> 16)
+    traj = Vector{Float64}[Vector{Float64}(undef, n) for _ in 0:steps]
+    @inbounds for j in 1:n
+        traj[1][j] = state_q16[j] * inv_q16
+    end
+    @inbounds for k in 1:steps
+        d_q16 = rhs_q16_fn(state_q16, params_q16)
+        row = traj[k + 1]
+        for j in 1:n
+            delta = Int64((Int128(d_q16[j]) * dt_q16) >> 16)
             state_q16[j] += delta
+            row[j] = state_q16[j] * inv_q16
         end
-        traj[k + 1] = Float64.(state_q16) ./ 65536.0
     end
     return traj
 end

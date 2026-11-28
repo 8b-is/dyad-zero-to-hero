@@ -1,10 +1,20 @@
-# Dyad Language — Zero to Hero (`DyadZeroToHero.jl`)
+# Dyad Language: Zero to Hero (`DyadZeroToHero.jl`)
 
-An open-source (MIT) starter curriculum, **6 runnable multi-domain acausal showcases**, an educational `.dyad` subset parser + static linter + hierarchical `ModelingToolkit` compiler + **zero-float `Q16.16` Rust / C99 step codegen** (`src/DyadParser.jl`), and the **`DIP-2026`** Dyad Language Improvement Proposal (`DIP-001`–`DIP-008`).
+<p align="center">
+  <img src="assets/hero-banner.png" alt="From acausal connect(a, b) blocks through smooth no-chatter curves to ModelingToolkit, ForwardDiff, and fixed-point Q16.16 Rust" width="860">
+</p>
 
-Built directly on open SciML packages (`ModelingToolkit.jl`, `OrdinaryDiffEq.jl`, `ForwardDiff.jl`, `Symbolics.jl`, `UnicodePlots.jl`) with zero proprietary dependencies.
+<p align="center">
+  <a href="https://github.com/peterlodri-sec/dyad-zero-to-hero/actions/workflows/ci.yml"><img src="https://github.com/peterlodri-sec/dyad-zero-to-hero/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://julialang.org"><img src="https://img.shields.io/badge/Julia-1.10+-9558B2?logo=julia&logoColor=white" alt="Julia 1.10+"></a>
+  <a href="https://github.com/JuliaTesting/Aqua.jl"><img src="https://img.shields.io/badge/Aqua.jl-tested-44A8B3" alt="Aqua.jl"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://github.com/DyadLang/DyadCommunityRegistry/pull/1"><img src="https://img.shields.io/badge/DyadCommunityRegistry-PR%20%231-orange" alt="DyadCommunityRegistry PR #1"></a>
+  <a href="https://github.com/peterlodri-sec/dyad-zero-to-hero/commits/main"><img src="https://img.shields.io/github/last-commit/peterlodri-sec/dyad-zero-to-hero" alt="Last Commit"></a>
+  <a href="https://github.com/peterlodri-sec/dyad-zero-to-hero/stargazers"><img src="https://img.shields.io/github/stars/peterlodri-sec/dyad-zero-to-hero?style=social" alt="GitHub stars"></a>
+</p>
 
----
+MIT-licensed curriculum, six multi-domain `ModelingToolkit` models, an open `.dyad` subset parser and compiler (`src/DyadParser.jl`), zero-float `Q16.16` Rust / C99 step codegen, and eight upstream proposals (`DIP-001` to `DIP-008`) grounded in runnable code. Built on `ModelingToolkit.jl`, `OrdinaryDiffEq.jl`, `ForwardDiff.jl`, `Symbolics.jl`, and `UnicodePlots.jl`.
 
 ## Quickstart
 
@@ -12,59 +22,69 @@ Built directly on open SciML packages (`ModelingToolkit.jl`, `OrdinaryDiffEq.jl`
 git clone https://github.com/peterlodri-sec/dyad-zero-to-hero.git
 cd dyad-zero-to-hero
 
-# Install MIT dependencies and run the full test suite (Aqua + Parser + Showcases + DIP checks)
+# Install MIT dependencies and run Aqua QA + parser/compiler tests + all 6 domain models
 julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
 
-# Run Lesson 00 (Acausal Ports vs Causal Wiring)
+# Run Lesson 00 (Two-component HeatPort assembly compiled from .dyad)
 julia --project=. curriculum/00_why_acausal/lesson_00.jl
 
-# Run Lesson 04 (DIP-001 + ForwardDiff Calibration + DIP-005 Active-Bound Gate)
+# Run Lesson 04 (DIP-001 lint check + ForwardDiff calibration gate)
 julia --project=. curriculum/04_analyses_autodiff_calibration/lesson_04.jl
 
-# Run Showcase 04 (Hierarchical Spacecraft Bus + Reaction Wheel Seam)
+# Run Showcase 04 (Hierarchical spacecraft bus + reaction wheel angular momentum seam)
 julia --project=. showcases/04_spacecraft_reaction_wheel/run.jl
 ```
 
----
+## Curriculum (`curriculum/`)
 
-## Progressive Zero-to-Hero Curriculum (`curriculum/`)
+Each directory pairs a `.dyad` file with an executable `.jl` script.
 
-Each module pairs declarative `.dyad` models with executable Julia scripts and terminal plots:
-
-| # | Module | Concept Mastered | Files |
+| # | Module | What It Demonstrates | Files |
 |---|---|---|---|
-| **00** | **Why Acausal** | Effort/flow port seams (`HeatPort`) vs fragile signal-flow wiring | [`curriculum/00_why_acausal/`](curriculum/00_why_acausal/lesson_00.jl) |
-| **01** | **Connectors & Ports** | Potential equalization (`T`, `v`, `omega`) & flow conservation (`sum = 0`) | [`curriculum/01_connectors_and_ports/`](curriculum/01_connectors_and_ports/lesson_01.jl) |
-| **02** | **Components & Layout Sidecars** | Hierarchical composition, JSON lint diagnostics, & `.dyad.layout.json` (`DIP-008`) | [`curriculum/02_components_and_composition/`](curriculum/02_components_and_composition/lesson_02.jl) |
-| **03** | **Smooth & Ternary Regimes** | Replacing discontinuous `sign(ω)` chatter with `reg_sign` & `trit_gate` (`DIP-003`) | [`curriculum/03_hybrid_regimes_and_ternary_control/`](curriculum/03_hybrid_regimes_and_ternary_control/lesson_03.jl) |
-| **04** | **Calibration & Stationarity Gates** | `ForwardDiff` trajectories + `grad_norm_max` / bound checks (`DIP-001`, `DIP-005`) | [`curriculum/04_analyses_autodiff_calibration/`](curriculum/04_analyses_autodiff_calibration/lesson_04.jl) |
-| **05** | **Surrogates & Clocked ZOH Bridges** | Long-horizon surrogates + periodic `SampleHold` / ZOH bridges (`DIP-006`) | [`curriculum/05_sciml_ude_surrogates/`](curriculum/05_sciml_ude_surrogates/lesson_05.jl) |
-| **06** | **Embedded C99 & Rust `Q16.16` Codegen** | Lowering `.dyad` ODEs to C99 & `#![no_std]` zero-float `Q16.16` Rust (`DIP-007`) | [`curriculum/06_sovereign_c99_and_rust_codegen/`](curriculum/06_sovereign_c99_and_rust_codegen/lesson_06.jl) |
+| `00` | Why Acausal | `HeatPort` energy conservation between `LumpedMass` and `AmbientSink` via `connect(...)` | [`curriculum/00_why_acausal/`](curriculum/00_why_acausal/lesson_00.jl) |
+| `01` | Connectors and Ports | Effort equalization (`T`, `v`, `omega`) and zero-sum flow laws | [`curriculum/01_connectors_and_ports/`](curriculum/01_connectors_and_ports/lesson_01.jl) |
+| `02` | Components and Layout Sidecars | Hierarchical two-node RC chain, `lint_dyad_json`, and `.dyad.layout.json` (`DIP-008`) | [`curriculum/02_components_and_composition/`](curriculum/02_components_and_composition/lesson_02.jl) |
+| `03` | Smooth and Ternary Regimes | Replacing `sign(w)` chatter with algebraic `reg_sign` and deadband `trit_gate` (`DIP-003`) | [`curriculum/03_hybrid_regimes_and_ternary_control/`](curriculum/03_hybrid_regimes_and_ternary_control/lesson_03.jl) |
+| `04` | Calibration and Acceptance Gates | `ForwardDiff` trajectories and `grad_norm_max` / active-bound checks (`DIP-001`, `DIP-005`) | [`curriculum/04_analyses_autodiff_calibration/`](curriculum/04_analyses_autodiff_calibration/lesson_04.jl) |
+| `05` | Surrogates and ZOH Bridges | Organic humus ODEs plus periodic `DiscreteCallback` ZOH sample control (`DIP-006`) | [`curriculum/05_sciml_ude_surrogates/`](curriculum/05_sciml_ude_surrogates/lesson_05.jl) |
+| `06` | Embedded C99 and `Q16.16` Rust | Lowering `.dyad` equations to C99 and `#![no_std]` fixed-point `i64`/`i128` Rust (`DIP-007`) | [`curriculum/06_sovereign_c99_and_rust_codegen/`](curriculum/06_sovereign_c99_and_rust_codegen/lesson_06.jl) |
 
----
+## Multi-Domain Models (`showcases/`)
 
-## 6 Multi-Domain Acausal Showcases (`showcases/`)
-
-| # | Showcase | Domains Coupled | Key Highlights |
+| # | Showcase | Coupled Domains | What Gets Verified |
 |---|---|---|---|
-| **01** | [`01_solar_thermal_house`](showcases/01_solar_thermal_house/run.jl) | Air + Masonry `ThermalPort` | Hierarchical `house.dyad` + deadband `trit_gate` thermostat |
-| **02** | [`02_ev_regenerative_brake_fade`](showcases/02_ev_regenerative_brake_fade/run.jl) | `SplinePort` + Disc/Pad `ThermalPort` | Smooth `reg_sign` friction fade + `ForwardDiff` sensitivity |
-| **03** | [`03_gaia_village_microgrid`](showcases/03_gaia_village_microgrid/run.jl) | Solar `ElectricalPin` + Battery `ThermalPort` | `Rodas5P()` DAE index-1 solve + verified Kirchhoff KCL residual |
-| **04** | [`04_spacecraft_reaction_wheel`](showcases/04_spacecraft_reaction_wheel/run.jl) | Bus + Reaction Wheel `MechShaftPort` | Hierarchical `reaction_wheel.dyad` + Newton-Euler torque seam conservation |
-| **05** | [`05_mindful_cardiovagal_hrv`](showcases/05_mindful_cardiovagal_hrv/run.jl) | Cardiopulmonary RSA + Autonomic Tone | `0.1 Hz` coherent breathing vs aerobic load + `ForwardDiff` gradient |
-| **06** | [`06_regenerative_greenhouse_humus`](showcases/06_regenerative_greenhouse_humus/run.jl) | Greenhouse Climate + Soil Carbon Balance | Coupled climate/organic-carbon stabilization ODEs |
+| `01` | [`01_solar_thermal_house`](showcases/01_solar_thermal_house/run.jl) | Air + Masonry `ThermalPort` | Hierarchical `house.dyad` with `trit_gate` deadband heating |
+| `02` | [`02_ev_regenerative_brake_fade`](showcases/02_ev_regenerative_brake_fade/run.jl) | `SplinePort` + Disc/Pad `ThermalPort` | Smooth `reg_sign` fade and `ForwardDiff` thermal gradient |
+| `03` | [`03_gaia_village_microgrid`](showcases/03_gaia_village_microgrid/run.jl) | `ElectricalPin` + Battery `ThermalPort` | `Rodas5P()` DAE index-1 solve with `2.77e-8 A` max KCL residual |
+| `04` | [`04_spacecraft_reaction_wheel`](showcases/04_spacecraft_reaction_wheel/run.jl) | Satellite Bus + Wheel `MechShaftPort` | Torque transferred across shaft seam (`bus.sh.tau + wheel.sh.tau < 1e-10`) |
+| `05` | [`05_mindful_cardiovagal_hrv`](showcases/05_mindful_cardiovagal_hrv/run.jl) | Cardiopulmonary RSA + Autonomic Balance | `0.1 Hz` coherent breathing vs load and `ForwardDiff` sensitivity |
+| `06` | [`06_regenerative_greenhouse_humus`](showcases/06_regenerative_greenhouse_humus/run.jl) | Greenhouse Climate + Soil Carbon ODEs | Coupled microclimate and MAOM organic carbon stabilization |
 
----
+## Measured Solve Performance
 
-## Dyad Language Improvement Proposal (`DIP-2026`)
+Measured on Apple M-series arm64 (`Julia 1.13.4`, `ModelingToolkit 11.47`) using cached compiled `System` graphs (`_cached_system`), single-pass `ForwardDiff` Gauss-Newton calibration (`calibrate_cooling_parameter`), and `O(log N)` sorted tick lookup (`simulate_clocked_zoh_bridge_mtk`):
 
-Read [`proposals/DYAD_LANGUAGE_IMPROVEMENT_PROPOSAL.md`](proposals/DYAD_LANGUAGE_IMPROVEMENT_PROPOSAL.md) and the corresponding open issues on `DyadLang/DyadIssues`:
+| Benchmark | Cold First Call (ms) | Warm Call (ms) |
+|---|---|---|
+| `SolarThermalHouse` | `4376.9` | `4.81` |
+| `VehicleFrictionBrake` | `1547.2` | `10.02` |
+| `VillageSolarMicrogrid` (`Rodas5P` DAE) | `5358.5` | `5.73` |
+| `SpacecraftReactionWheel` | `865.5` | `4.58` |
+| `CardioVagalBreathSystem` | `756.6` | `4.15` |
+| `GreenhouseAquaponics` | `867.6` | `4.04` |
+| `CalibrationGate` (Gauss-Newton) | `6588.5` | `17.73` |
+| `ClockedZOHBridge` | `3496.5` | `3.85` |
+| `simulate_q16_euler` (40 steps, `i64`/`i128`) | | `0.016` (`15.75 us`) |
 
-- **`DIP-001`** ([`DyadIssues#55`](https://github.com/DyadLang/DyadIssues/issues/55)): Preserve `structural` parameter variability across `analysis` inheritance (`DyadTimeseries` `UnionAll` lowering fix).
-- **`DIP-002`** ([`DyadIssues#56`](https://github.com/DyadLang/DyadIssues/issues/56)): Hygienic `dyad document` parameter bindings (avoid `T_inf = T_inf` cycles), externalized SVGs (`>32 KiB`), & strict `:example_block`.
-- **`DIP-003`** ([`DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57)): Core smooth & balanced-ternary regime intrinsics (`reg_sign`, `reg_abs`, `trit_gate`).
-- **`DIP-004`**: Static physical conservation & dual-port dimensional checking (`@conserves`).
-- **`DIP-005`** ([`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58)): Declarative calibration stationarity & active-bound acceptance gates (`grad_norm_max`, `reject_active_bounds`).
-- **`DIP-006`** ([`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58)): Explicit clocked ↔ continuous `SampleHold` / `ZeroOrderHold` bridge contracts (related to `DyadIssues#54`).
-- **`DIP-007`** ([`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58)): Deterministic embedded C99 & `#![no_std]` zero-float `Q16.16` Rust codegen targets.
-- **`DIP-008`** ([`DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57)): Optional `.dyad.layout.json` diagram sidecar separation + `dyad check --json`.
+## Upstream Proposals (`DIP-2026`)
+
+Full technical notes live in [`proposals/DYAD_LANGUAGE_IMPROVEMENT_PROPOSAL.md`](proposals/DYAD_LANGUAGE_IMPROVEMENT_PROPOSAL.md) and the open issues below:
+
+- `DIP-001` ([`DyadIssues#55`](https://github.com/DyadLang/DyadIssues/issues/55)): Keep `structural` variability on parameters inherited into `analysis` blocks (`DyadTimeseries` `UnionAll` lowering fix).
+- `DIP-002` ([`DyadIssues#56`](https://github.com/DyadLang/DyadIssues/issues/56)): Avoid self-referential `T_inf = T_inf` bindings in `dyad document`, externalize SVGs above `32 KiB`, and fail builds on broken `:example_block` snippets.
+- `DIP-003` ([`DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57)): Standard smooth and balanced-ternary intrinsics (`reg_sign`, `reg_abs`, `trit_gate`).
+- `DIP-004`: Optional `@conserves power = v * i` annotations on `connector` blocks.
+- `DIP-005` ([`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58)): Calibration `grad_norm_max` and active-bound acceptance gates.
+- `DIP-006` ([`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58)): Explicit `SampleHold(dt)` and `ZeroOrderHold(dt)` clocked-continuous bridge contracts (related to `DyadIssues#54`).
+- `DIP-007` ([`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58)): Flattened embedded C99 and `#![no_std]` fixed-point `Q16.16` Rust codegen targets.
+- `DIP-008` ([`DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57)): Optional `.dyad.layout.json` diagram sidecars and `dyad check --json` diagnostics.

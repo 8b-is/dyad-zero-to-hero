@@ -279,19 +279,31 @@ function _brake_thermal_component(; name)
     return System(eqs, t, vars, ps; systems=[heat_disk, heat_pad], name=name)
 end
 
+const _CORE_SYS_LOCK = ReentrantLock()
+const _CORE_SYS_CACHE = Dict{Symbol,Any}()
+
+function _cached_core_sys(builder::Function, key::Symbol)
+    lock(_CORE_SYS_LOCK) do
+        return get!(builder, _CORE_SYS_CACHE, key)
+    end
+end
+
 function build_friction_brake_system(; ternary_driver::Bool=false)
-    vd = _vehicle_drive_component(; name=:vd, ternary_driver=ternary_driver)
-    b = _friction_brake_component(; name=:b)
-    th = _brake_thermal_component(; name=:th)
-    eqs = [
-        connect(vd.shaft, b.shaft),
-        connect(b.disk, th.heat_disk),
-        connect(b.pad, th.heat_pad),
-        b.brake_cmd_in ~ vd.brake_cmd,
-        th.omega_in ~ vd.omega,
-        th.v_in ~ vd.v_veh,
-    ]
-    return mtkcompile(System(eqs, t; systems=[vd, b, th], name=:VehicleFrictionBrake))
+    key = ternary_driver ? :VehicleFrictionBrake_ternary : :VehicleFrictionBrake_tanh
+    return _cached_core_sys(key) do
+        vd = _vehicle_drive_component(; name=:vd, ternary_driver=ternary_driver)
+        b = _friction_brake_component(; name=:b)
+        th = _brake_thermal_component(; name=:th)
+        eqs = [
+            connect(vd.shaft, b.shaft),
+            connect(b.disk, th.heat_disk),
+            connect(b.pad, th.heat_pad),
+            b.brake_cmd_in ~ vd.brake_cmd,
+            th.omega_in ~ vd.omega,
+            th.v_in ~ vd.v_veh,
+        ]
+        mtkcompile(System(eqs, t; systems=[vd, b, th], name=:VehicleFrictionBrake))
+    end
 end
 
 struct BrakeTwinResult
@@ -355,12 +367,10 @@ end
 function emit_brake_c_kernel()::String
     @variables T_disk T_pad omega brake
     @parameters mu_0 alpha_T T_ref F_norm_max R_eff N_surfaces N_wheels f_part
-    smooth_sign = x_over -> x_over / sqrt(x_over^2 + 0.5^2)
     smooth_abs = sqrt(omega^2 + 0.5^2) - 0.5
     T_int = 0.5 * (T_disk + T_pad)
     mu = mu_0 * (1.0 - alpha_T * (T_int - T_ref))
     T_mag = mu * (brake * F_norm_max) * R_eff * N_surfaces * N_wheels
-    _ = smooth_sign(omega)
     P_fric = T_mag * smooth_abs
     q_disk = f_part * P_fric / N_wheels
     q_pad = (1.0 - f_part) * P_fric / N_wheels
@@ -392,37 +402,39 @@ struct HumusTwinResult
 end
 
 function build_ultra_humus_system()
-    ps = @parameters begin
-        J_root = 0.045
-        alpha_lcp = 0.42
-        phi_photo = 1.0
-        beta_char = 0.12
-        k_ox = 0.003
-        k_char_decay = 0.0001
-        gamma_char = 0.5
-        mu_root_labile = 0.012
-        k_labile_turn = 0.06
+    return _cached_core_sys(:UltraHumusSystem) do
+        ps = @parameters begin
+            J_root = 0.045
+            alpha_lcp = 0.42
+            phi_photo = 1.0
+            beta_char = 0.12
+            k_ox = 0.003
+            k_char_decay = 0.0001
+            gamma_char = 0.5
+            mu_root_labile = 0.012
+            k_labile_turn = 0.06
+        end
+        vars = @variables begin
+            H_maom(t) = 1.8
+            C_char(t) = 0.85
+            C_labile(t) = 1.4
+            R_recalc(t)
+            Omega_crumb(t)
+        end
+        eqs = [
+            R_recalc ~ (H_maom + C_char) / (C_labile + H_maom + C_char),
+            Omega_crumb ~ min(
+                1.0, (0.35 * C_labile * (1.0 + gamma_char * C_char) + 0.25 * H_maom) / (1.0 + 0.5 * C_labile)
+            ),
+            D(H_maom) ~
+                alpha_lcp * phi_photo * J_root +
+                beta_char * C_char * 0.05 -
+                (k_ox / (1.0 + gamma_char * C_char)) * H_maom,
+            D(C_char) ~ -k_char_decay * C_char + 0.002,
+            D(C_labile) ~ mu_root_labile * phi_photo - k_labile_turn * C_labile,
+        ]
+        mtkcompile(System(eqs, t, vars, ps; name=:UltraHumusSystem))
     end
-    vars = @variables begin
-        H_maom(t) = 1.8
-        C_char(t) = 0.85
-        C_labile(t) = 1.4
-        R_recalc(t)
-        Omega_crumb(t)
-    end
-    eqs = [
-        R_recalc ~ (H_maom + C_char) / (C_labile + H_maom + C_char),
-        Omega_crumb ~ min(
-            1.0, (0.35 * C_labile * (1.0 + gamma_char * C_char) + 0.25 * H_maom) / (1.0 + 0.5 * C_labile)
-        ),
-        D(H_maom) ~
-            alpha_lcp * phi_photo * J_root +
-            beta_char * C_char * 0.05 -
-            (k_ox / (1.0 + gamma_char * C_char)) * H_maom,
-        D(C_char) ~ -k_char_decay * C_char + 0.002,
-        D(C_labile) ~ mu_root_labile * phi_photo - k_labile_turn * C_labile,
-    ]
-    return mtkcompile(System(eqs, t, vars, ps; name=:UltraHumusSystem))
 end
 
 function simulate_ultra_humus_mtk(; tspan::Tuple{Float64,Float64}=(0.0, 365.0))::HumusTwinResult

@@ -54,6 +54,19 @@ using Test
         rust_kernel = emit_rust_fixed_q16_kernel(lesson6, :SovereignThermalKernel)
         @test occursin("i128", rust_kernel)
         @test !occursin("f64", rust_kernel)
+        # Verify '/' codegen does not clamp negative denominators to +1
+        neg_div_src = """
+        component NegDiv
+          parameter x::Real = 4.0
+          parameter d::Real = -2.0
+          variable y::Real = 0.0
+        relations
+          der(y) = x / d
+        end
+        """
+        neg_div_code = emit_rust_fixed_q16_kernel(parse_dyad(neg_div_src), :NegDiv)
+        @test occursin("if (params[0]) == 0 { 1i128 }", neg_div_code)
+        @test !occursin(".max(1)", neg_div_code)
         c_kernel = emit_brake_c_kernel()
         @test occursin("dyad_friction_brake_step", c_kernel)
         @test !occursin("fabs", c_kernel) # uses smooth reg_abs sqrt
@@ -131,6 +144,10 @@ using Test
         zoh = simulate_clocked_zoh_bridge_mtk(; dt_sample=0.5, t_end=10.0, T_target=315.0)
         @test length(zoh.sample_times) == 21
         @test zoh.final_T_K > 310.0
+
+        # Warm cached solve performance check after first compilation
+        t_warm_cardio = @elapsed simulate_cardiovagal_breath_mtk()
+        @test t_warm_cardio < 0.05
     end
 
     @testset "Exact Rational Shift & Conservation Primitives" begin
