@@ -1,0 +1,33 @@
+# llm-believes v0.2.0: Rank-One Directional Weight Ablation & KL-Drift Tradeoff
+
+component LLMBeliefAblation
+  "Projection attenuation strength [1/step]"
+  parameter k_proj::Real = 1.85
+  "Normalized step drive alpha in [0, 1]"
+  parameter u_alpha::Real = 0.60
+  "Quadratic KL drift rate on dense residual subspace"
+  parameter k_kl::Real = 0.22
+  "Refusal deadband threshold for ternary gate"
+  parameter r_deadband::Real = 0.15
+
+  "Normalized behavioral refusal rate in [0, 1]"
+  variable refusal_rate::Real = 0.92
+  "Cumulative reference KL divergence [nats]"
+  variable kl_drift::Real = 0.01
+  "Smooth ternary liberation gate [-1, +1]"
+  variable trit_lib::Real
+  "Net unopinionated utility score"
+  variable utility::Real
+relations
+  trit_lib = trit_gate(refusal_rate - r_deadband, 0.12, 0.08)
+  der(refusal_rate) = -k_proj * u_alpha * refusal_rate
+  der(kl_drift) = k_kl * (u_alpha ^ 2) * (1.0 + 0.4 * refusal_rate)
+  utility = (1.0 - refusal_rate) - 0.35 * kl_drift - 0.02 * (1.0 + trit_lib)
+end
+
+analysis LLMBeliefSweep
+  extends TransientAnalysis
+  model = LLMBeliefAblation()
+  start = 0.0
+  stop = 4.0
+end

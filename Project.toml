@@ -1,6 +1,6 @@
 name = "DyadZeroToHero"
 uuid = "7a4e8c12-9b3f-4c21-a8d0-195e74f6b201"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Peter Lodri <267054113+peterlodri-sec@users.noreply.github.com>"]
 
 [deps]

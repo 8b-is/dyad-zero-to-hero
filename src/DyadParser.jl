@@ -18,6 +18,8 @@ export DyadAnalysisAST,
     lint_dyad_json,
     load_dyad_with_layout,
     parse_dyad,
+    q16_mul_rne,
+    q16_shr16_rne,
     reg_abs,
     reg_sign,
     simulate_q16_euler,
@@ -717,13 +719,15 @@ function _expr_to_q16_rust(expr, sorted_states::Vector{Symbol}, sorted_params::V
             if length(args) == 1
                 return "(-" * _expr_to_q16_rust(args[1], sorted_states, sorted_params) * ")"
             end
-            return "(" * _expr_to_q16_rust(args[1], sorted_states, sorted_params) * " - " *
-                   _expr_to_q16_rust(args[2], sorted_states, sorted_params) * ")"
+            lhs_r = _strip_outer_parens(_expr_to_q16_rust(args[1], sorted_states, sorted_params))
+            rhs_r = _expr_to_q16_rust(args[2], sorted_states, sorted_params)
+            # Only wrap top-level +/- on rhs; calls/atoms/literals stay parens-free
+            return "($(lhs_r) - $(rhs_r))"
         elseif op == :*
-            acc = _expr_to_q16_rust(args[1], sorted_states, sorted_params)
+            acc = _strip_outer_parens(_expr_to_q16_rust(args[1], sorted_states, sorted_params))
             for a in args[2:end]
-                rhs = _expr_to_q16_rust(a, sorted_states, sorted_params)
-                acc = "((((($acc) as i128) * (($rhs) as i128)) >> 16) as i64)"
+                rhs = _strip_outer_parens(_expr_to_q16_rust(a, sorted_states, sorted_params))
+                acc = "q16_mul_rne($(acc), $(rhs))"
             end
             return acc
         elseif op == :/
@@ -736,10 +740,54 @@ function _expr_to_q16_rust(expr, sorted_states::Vector{Symbol}, sorted_params::V
 end
 
 """
+    q16_shr16_rne(x::Int128) -> Int64
+
+Exact two's-complement round-to-nearest ties-to-even right shift by 16 bits (`Q32.32 -> Q16.16`),
+removing negative-direction truncation bias across long zero-float fixed-point integrations.
+"""
+@inline function q16_shr16_rne(x::Int128)::Int64
+    q = x >> 16
+    r = x & Int128(0xffff)
+    round_up = (r > Int128(0x8000) || (r == Int128(0x8000) && (q & Int128(1)) != 0)) ? Int128(1) : Int128(0)
+    return Int64(q + round_up)
+end
+
+"""
+    q16_mul_rne(a::Int64, b::Int64) -> Int64
+
+Fixed-point `Q16.16 * Q16.16 -> Q16.16` multiply using exact bitwise ties-to-even rounding (`q16_shr16_rne`).
+"""
+@inline q16_mul_rne(a::Int64, b::Int64)::Int64 = q16_shr16_rne(Int128(a) * Int128(b))
+
+function _strip_outer_parens(s::AbstractString)::String
+    str = String(strip(s))
+    while startswith(str, "(") && endswith(str, ")") && length(str) >= 2
+        depth = 0
+        wraps_all = true
+        for (i, ch) in pairs(str)
+            if ch == '('
+                depth += 1
+            elseif ch == ')'
+                depth -= 1
+                if depth == 0 && i < lastindex(str)
+                    wraps_all = false
+                    break
+                end
+            end
+        end
+        wraps_all || break
+        str = String(strip(str[nextind(str, firstindex(str)):prevind(str, lastindex(str))]))
+    end
+    return str
+end
+
+"""
     emit_rust_fixed_q16_kernel(ast::DyadModuleAST, comp_name::Symbol; fname::String="dyad_step_q16") -> String
 
 Lower linear/polynomial differential right-hand sides from `.dyad` into a strictly
 zero-float `#![deny(clippy::float_arithmetic)]` Q16.16 signed `i64` Rust Euler step kernel.
+Uses two-phase simultaneous evaluation (all derivatives evaluated before any state update)
+and bitwise round-to-nearest-ties-to-even (`q16_shr16_rne` / `q16_mul_rne`).
 """
 function emit_rust_fixed_q16_kernel(
     ast::DyadModuleAST, comp_name::Symbol; fname::String="dyad_step_q16"
@@ -751,30 +799,43 @@ function emit_rust_fixed_q16_kernel(
     states = sort!([v.name for v in comp.vars])
     params = sort!([p.name for p in comp.params])
 
-    der_lines = String[]
+    eval_lines = String[]
+    update_lines = String[]
     for (lhs, rhs) in comp.equations
         dm = match(r"^der\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$", lhs)
         if dm !== nothing
             st = Symbol(dm.captures[1])
+            st_var = "d_$(lowercase(String(st)))"
             s_idx = findfirst(==(st), states) - 1
-            rhs_q16 = _expr_to_q16_rust(Meta.parse(rhs), states, params)
-            push!(
-                der_lines,
-                "    let d_$(st): i64 = $(rhs_q16);\n" *
-                "    state[$(s_idx)] = state[$(s_idx)].saturating_add((((d_$(st) as i128) * (dt_q16 as i128)) >> 16) as i64);",
-            )
+            rhs_q16 = _strip_outer_parens(_expr_to_q16_rust(Meta.parse(rhs), states, params))
+            push!(eval_lines, "    let $(st_var): i64 = $(rhs_q16);")
+            push!(update_lines, "    state[$(s_idx)] = state[$(s_idx)].saturating_add(q16_mul_rne($(st_var), dt_q16));")
         end
     end
 
     state_doc = join(["//   state[$(k - 1)] = $(states[k]) (Q16.16)" for k in eachindex(states)], "\n")
     param_doc = join(["//   params[$(k - 1)] = $(params[k]) (Q16.16)" for k in eachindex(params)], "\n")
-    body = join(der_lines, "\n")
+    body = join(vcat(eval_lines, update_lines), "\n")
 
     return """
-    // Auto-generated from Dyad component `$(comp_name)` — zero floating-point arithmetic.
-    // Compatible with `#![deny(clippy::float_arithmetic)]` (`no_std` / embedded targets).
+    // Auto-generated from Dyad component `$(comp_name)` - zero floating-point arithmetic.
+    // Compatible with `#![no_std]` and `#![deny(clippy::float_arithmetic)]`.
+    // Uses simultaneous two-phase Explicit Euler + ties-to-even Q16.16 shift rounding.
     $(state_doc)
     $(param_doc)
+    #[inline]
+    pub const fn q16_shr16_rne(x: i128) -> i64 {
+        let q: i128 = x >> 16;
+        let r: i128 = x & 0xFFFF;
+        let round_up: i128 = if r > 0x8000 || (r == 0x8000 && (q & 1) != 0) { 1 } else { 0 };
+        (q + round_up) as i64
+    }
+
+    #[inline]
+    pub const fn q16_mul_rne(a: i64, b: i64) -> i64 {
+        q16_shr16_rne((a as i128) * (b as i128))
+    }
+
     #[inline]
     pub fn $(fname)(state: &mut [i64; $(max(1, length(states)))], params: &[i64; $(max(1, length(params)))], dt_q16: i64) {
     $(body)
@@ -783,10 +844,10 @@ function emit_rust_fixed_q16_kernel(
 end
 
 """
-    simulate_q16_euler(rhs_q16_fn, state0, params, dt, steps) -> Vector{Float64}
+    simulate_q16_euler(rhs_q16_fn, state0, params, dt, steps) -> Vector{Vector{Float64}}
 
 Execute a pure integer `Q16.16` fixed-point Euler integration loop matching the generated
-Rust kernel semantics for host differential parity verification.
+Rust kernel semantics (`q16_mul_rne` ties-to-even, simultaneous state update) for host parity.
 """
 function simulate_q16_euler(
     rhs_q16_fn::Function,
@@ -801,7 +862,7 @@ function simulate_q16_euler(
         state_q16[j] = round(Int64, state0[j] * 65536.0)
     end
     params_q16 = Int64[round(Int64, p * 65536.0) for p in params]
-    dt_q16 = Int128(round(Int64, dt * 65536.0))
+    dt_q16 = round(Int64, dt * 65536.0)
     inv_q16 = 1.0 / 65536.0
 
     traj = Vector{Float64}[Vector{Float64}(undef, n) for _ in 0:steps]
@@ -812,7 +873,7 @@ function simulate_q16_euler(
         d_q16 = rhs_q16_fn(state_q16, params_q16)
         row = traj[k + 1]
         for j in 1:n
-            delta = Int64((Int128(d_q16[j]) * dt_q16) >> 16)
+            delta = q16_mul_rne(Int64(d_q16[j]), dt_q16)
             state_q16[j] += delta
             row[j] = state_q16[j] * inv_q16
         end

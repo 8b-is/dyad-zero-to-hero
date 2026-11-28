@@ -1,0 +1,53 @@
+# Aristotele v0.8.0: 4-Tier Hybrid Router + Maple 20B-A1B Ternary MoE + F_TOSS Dynamics
+
+connector InferenceFlowPort
+  "Normalized request latency / queue pressure effort [ms]"
+  potential pressure_ms::Real
+  "Request arrival or service rate [req/s]"
+  flow req_rate::Real
+  conserves sum(req_rate) == 0
+end
+
+component AristoteleHybridMoE
+  "Engram O(1) lookup throughput [req/s]"
+  parameter q_engram::Real = 42.0
+  "Chrome Gemini Nano on-device throughput [req/s]"
+  parameter q_nano::Real = 28.0
+  "Local Maple 20B-A1B (8/256 experts, pack5/TQ1_0) throughput [req/s]"
+  parameter q_maple::Real = 22.0
+  "Fallback Cloud Gemini throughput [req/s]"
+  parameter q_cloud::Real = 8.0
+  "Nominal queue drain coefficient [1/s]"
+  parameter k_drain::Real = 1.4
+  "Baseline SoC operating temperature [K]"
+  parameter T_amb::Real = 305.0
+  "Thermal time constant [s]"
+  parameter C_soc::Real = 24.0
+
+  "Active queue backlog [req]"
+  variable q_backlog::Real = 4.0
+  "Apple Silicon / host thermal state [K]"
+  variable T_soc::Real = 312.0
+  "Total input demand [req/s]"
+  variable q_in::Real
+  "Total conserved sovereign local service [req/s]"
+  variable q_local::Real
+  "Hybrid Privacy Meter ratio (0..1)"
+  variable S_priv::Real
+  "Ternary F_TOSS attenuation gate"
+  variable gate_toss::Real
+relations
+  q_in = q_engram + q_nano + q_maple + q_cloud
+  q_local = q_engram + q_nano + q_maple
+  S_priv = q_local / q_in
+  gate_toss = trit_gate(q_backlog - 10.0, 2.0, 1.0)
+  der(q_backlog) = (q_in - q_local - q_cloud) + (1.0 - k_drain) * q_backlog * 0.25 + 0.5 * gate_toss
+  C_soc * der(T_soc) = 0.08 * q_local - 0.65 * (T_soc - T_amb)
+end
+
+analysis AristoteleTransient
+  extends TransientAnalysis
+  model = AristoteleHybridMoE()
+  start = 0.0
+  stop = 30.0
+end

@@ -8,23 +8,34 @@ using OrdinaryDiffEqTsit5
 using Symbolics
 
 include("DyadParser.jl")
+include("DyadGraph.jl")
+include("DataVerification.jl")
 include("Showcases.jl")
+include("RepoVerifications.jl")
 
 using .DyadParser
+using .DyadGraph
+using .DataVerification
 using .Showcases
+using .RepoVerifications
 
-export BernoulliResidResult,
+export BeliefDatasetSummary,
+    BernoulliResidResult,
     BrakeTwinResult,
     CalibrationAcceptanceGate,
     CardiovagalResult,
     ClockedBridgeResult,
+    ConstellationReport,
     DyadAnalysisAST,
     DyadChildAST,
     DyadComponentAST,
     DyadConnectorAST,
     DyadDiagnostic,
+    DyadGraphEdge,
+    DyadGraphNode,
     DyadModuleAST,
     DyadParamAST,
+    DyadSystemGraph,
     DyadVarAST,
     DyadicOrbitResult,
     GreenhouseAquaponicsResult,
@@ -32,15 +43,34 @@ export BernoulliResidResult,
     MicrogridResult,
     ReactionWheelResult,
     SolarHouseResult,
+    VerificationCheck,
+    VerificationReceipt,
     brake_fade_gradients,
+    build_dyad_graph,
     build_friction_brake_system,
     build_ultra_humus_system,
+    build_verification_receipt,
+    build_weighted_similarity_graph,
     calibrate_cooling_parameter,
     cardiovagal_hrv_sensitivity,
+    check_causal_gap,
+    check_conservation,
+    check_finite_complete,
+    check_monotone_nonincreasing,
+    check_q16_parity,
     compile_dyad_to_mtk,
     dyadic_orbit,
     emit_brake_c_kernel,
     emit_rust_fixed_q16_kernel,
+    export_belief_csv,
+    export_belief_summary_json,
+    export_dyad_dot,
+    export_dyad_graph_json,
+    export_dyad_mermaid,
+    export_dyad_svg,
+    export_receipt_json,
+    export_receipt_markdown,
+    extract_svg_belief_dataset,
     frobenius_perron_bernoulli_residual,
     lint_dyad,
     lint_dyad_json,
@@ -48,6 +78,8 @@ export BernoulliResidResult,
     mem8_dispersion_sin2_half_omega,
     molloy_reed_kappa,
     parse_dyad,
+    q16_mul_rne,
+    q16_shr16_rne,
     reg_abs,
     reg_sign,
     simulate_cardiovagal_breath_mtk,
@@ -61,7 +93,12 @@ export BernoulliResidResult,
     simulate_ultra_humus_mtk,
     takagi_rational,
     trit_gate,
-    verify_mem8_cfl_brillouin
+    verify_aristotele_sota,
+    verify_ayefire_governor_q16,
+    verify_kolibry_constellation_sota,
+    verify_llm_beliefs_sota,
+    verify_mem8_cfl_brillouin,
+    verify_omnispherepop_sota
 
 struct DyadicOrbitResult
     x0::Rational{BigInt}

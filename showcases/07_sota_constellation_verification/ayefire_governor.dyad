@@ -1,0 +1,26 @@
+# AyeFire Bare-Metal 2-State Thermal & Fan Governor (DIP-007 Hardware Proof Point)
+
+component AyeFireThermalGovernor
+  "Ambient intake temperature [K]"
+  parameter T_amb::Real = 298.15
+  "Thermal setpoint [K]"
+  parameter T_set::Real = 315.0
+  "Cooling relaxation rate [1/s]"
+  parameter k_cool::Real = 0.25
+  "Baseline SoC heat injection divided by thermal capacitance [K/s]"
+  parameter q_load::Real = 12.0
+  "Fan airflow cooling coefficient [K/s]"
+  parameter k_fan_cool::Real = 10.0
+  "Fan integral governor gain [1/(K*s)]"
+  parameter k_gov::Real = 0.04
+  "Fan damping rate [1/s]"
+  parameter k_damp::Real = 0.50
+
+  "Normalized SoC temperature [K] (coupled state 0)"
+  variable T_die::Real = 330.0
+  "Normalized fan / throttle duty [0..1] (coupled state 1)"
+  variable u_fan::Real = 0.20
+relations
+  der(T_die) = q_load - k_cool * (T_die - T_amb) - k_fan_cool * u_fan
+  der(u_fan) = k_gov * (T_die - T_set) - k_damp * u_fan
+end
