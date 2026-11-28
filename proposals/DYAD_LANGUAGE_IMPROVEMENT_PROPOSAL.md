@@ -1,84 +1,78 @@
 # Dyad Language Improvement Proposal (`DIP-2026`)
 
-**Status:** Draft Specification (`v1.0`)
+**Status:** Open Draft Specification (`v1.1`)
 **Target:** Declarative Acausal Modeling Language (`Dyad` / `.dyad`) & Toolchain (`dyad compile`, `dyad document`, `dyad check`)
-**Empirical Basis:** Hands-on audit across all 14 `DyadDemos` 3.5 suites (`3,412` assertions, `74` concrete analyses), open `ModelingToolkit` 11 / `Symbolics` 7 / `ForwardDiff` 1.5 lowering, and zero-float sovereign codegen targets (`#![deny(clippy::float_arithmetic)]` Rust & ARM64 NEON).
+**Tracked Upstream:** [`DyadLang/DyadIssues#55`](https://github.com/DyadLang/DyadIssues/issues/55), [`#56`](https://github.com/DyadLang/DyadIssues/issues/56), [`#57`](https://github.com/DyadLang/DyadIssues/issues/57), [`#58`](https://github.com/DyadLang/DyadIssues/issues/58)
 
 ---
 
 ## Executive Summary
 
-Declarative `.dyad` models combine Noether/Kirchhoff acausal port conservation (`connect(a, b)`) with human- and AI-readable text syntax and automatic SciML compilation. However, empirical testing of Dyad `3.5.x` across automotive, thermal, aerospace, and neural-UDE projects reveals eight concrete ergonomics, soundness, and codegen gaps:
+Declarative `.dyad` models combine acausal physical port conservation (`connect(a, b)`) with readable text syntax and SciML compilation. Studying real workflows across open `ModelingToolkit` 11, `Symbolics` 7, `ForwardDiff` 1.5, and embedded fixed-point codegen highlighted eight focused language and tooling improvements—each backed by a minimal runnable prototype inside this repository:
 
-1. **`DIP-001` — `structural` Variability Preservation Across Analysis Inheritance (`#1958`)**
-2. **`DIP-002` — Hygienic Docs Namespacing, External SVG Assets & Strict Doctest Gates**
-3. **`DIP-003` — Core Smooth & Balanced-Ternary Regime Intrinsics (`reg_sign`, `reg_abs`, `trit_gate`)**
-4. **`DIP-004` — Static Conservation & Dual-Port Dimensional Checking (`@conserves`)**
-5. **`DIP-005` — First-Class Calibration & UDE Stationarity / Acceptance Gates**
-6. **`DIP-006` — Open Lowering & Sovereign Codegen (`--target=mtk-open`, `c99-iso26262`, `rust-zero-float`)**
-7. **`DIP-007` — Explicit Multi-Rate Clocked ↔ Continuous Bridge Contracts**
-8. **`DIP-008` — Agent-Ergonomic `.dyad.layout.json` Separation & Structured JSON Diagnostics**
-
-An open prototype implementing `DIP-001`, `DIP-002`, `DIP-003`, `DIP-005`, `DIP-006`, and `DIP-008` checks is included directly in [`src/DyadParser.jl`](../src/DyadParser.jl) (`parse_dyad`, `lint_dyad`, `compile_dyad_to_mtk`, `emit_rust_fixed_q16_kernel`).
+| DIP | Summary | Upstream Issue | Runnable Prototype |
+|---|---|---|---|
+| **`DIP-001`** | Preserve `structural` variability across `analysis` inheritance (`DyadTimeseries` `UnionAll` lowering) | [`DyadIssues#55`](https://github.com/DyadLang/DyadIssues/issues/55) | [`src/DyadParser.jl`](../src/DyadParser.jl), [`lesson_04.jl`](../curriculum/04_analyses_autodiff_calibration/lesson_04.jl) |
+| **`DIP-002`** | `dyad document`: avoid cyclic `p = p` parameter bindings, externalize `>32 KiB` SVGs, enforce `:example_block` | [`DyadIssues#56`](https://github.com/DyadLang/DyadIssues/issues/56) | [`lint_dyad`](../src/DyadParser.jl) (`DIP002` cyclic check) |
+| **`DIP-003`** | Core smooth & balanced-ternary regime intrinsics (`reg_sign`, `reg_abs`, `trit_gate`) | [`DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57) | [`ternary_driver.dyad`](../curriculum/03_hybrid_regimes_and_ternary_control/ternary_driver.dyad) |
+| **`DIP-004`** | Static physical conservation & dual-port bilinear annotations (`@conserves`) | — | [`microgrid.dyad`](../showcases/03_gaia_village_microgrid/microgrid.dyad) |
+| **`DIP-005`** | Declarative calibration stationarity & active-bound acceptance gates (`grad_norm_max`, `reject_active_bounds`) | [`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58) | [`calibrate_cooling_parameter`](../src/Showcases.jl), [`lesson_04.jl`](../curriculum/04_analyses_autodiff_calibration/lesson_04.jl) |
+| **`DIP-006`** | Explicit multi-rate clocked ↔ continuous `SampleHold` / `ZeroOrderHold` bridge contracts | [`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58) | [`simulate_clocked_zoh_bridge_mtk`](../src/Showcases.jl), [`lesson_05.jl`](../curriculum/05_sciml_ude_surrogates/lesson_05.jl) |
+| **`DIP-007`** | Deterministic embedded C99 & `#![no_std]` fixed-point `Q16.16` Rust codegen targets | [`DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58) | [`emit_rust_fixed_q16_kernel`](../src/DyadParser.jl), [`lesson_06.jl`](../curriculum/06_sovereign_c99_and_rust_codegen/lesson_06.jl) |
+| **`DIP-008`** | Optional `.dyad.layout.json` diagram sidecars & structured `dyad check --json` diagnostics | [`DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57) | [`rc_thermal_chain.dyad.layout.json`](../curriculum/02_components_and_composition/rc_thermal_chain.dyad.layout.json), [`lint_dyad_json`](../src/DyadParser.jl) |
 
 ---
 
-## DIP-001: Preserve `structural` Variability Across `analysis` Inheritance IR
+## DIP-001: Preserve `structural` Variability Across `analysis` Inheritance
+
+*Tracked at [`DyadLang/DyadIssues#55`](https://github.com/DyadLang/DyadIssues/issues/55) (related context: `#53`).*
 
 ### Problem Observed
-In `DyadDemos/QuarterTruckSciML` and `DyadDemos/DrivelineSciML`, `calibration.dyad` inherits `structural parameter data::DyadData.DyadTimeseries` from `CalibrationAnalysis`. During compiler IR lowering, variability metadata is dropped (`member.final` overrides `structural`), emitting:
-
-```julia
-append!(__params, @parameters (data::DyadData.DyadTimeseries))
-```
-
-Because `DyadTimeseries` is a parametric / `UnionAll` Julia struct rather than a symbolic scalar type, instantiating `__System` throws `MethodError: Cannot convert an object of type Type{DyadTimeseries} to an object of type DataType` before calibration even starts, forcing fragile post-codegen fix scripts (`fix_analysis_codegen.jl`).
+When a component or base `analysis` declares a `structural parameter` with a structured or `UnionAll` type (e.g., `structural parameter data::DyadData.DyadTimeseries`), inheritance lowering (`extends TransientAnalysis` / `extends CalibrationAnalysis`) can lose the `structural` variability flag and emit it into runtime symbolic `@parameters`, triggering a `SymbolicUtils.BasicSymbolicImpl{SymReal}(::Type{DyadTimeseries})` `MethodError` before instantiation.
 
 ### Proposal
-1. Propagate a strict `variability::Variability` (`:structural`, `:parameter`, `:variable`, `:constant`) bit on every AST & IR node through inheritance resolution (`extends`).
-2. Emit `structural` fields strictly as plain typed struct fields on the generated Analysis container — **never** inside `@parameters` or symbolic `initial_conditions`.
-3. Add a compile-time typecheck rejecting `structural parameter` declarations if the lowered target still references them inside differential/algebraic symbolic equations.
+1. Carry an explicit `is_structural::Bool` (or `Variability` enum) across inherited `analysis` blocks and never lower `structural` fields into symbolic `@parameters`.
+2. Emit an explicit compile-time diagnostic (`E_NONNUMERIC_SYMBOLIC_PARAM`) if a non-`Real` / `UnionAll` parameter is referenced in runtime symbolic equations without `structural`.
 
 ---
 
 ## DIP-002: Hygienic `dyad document` Symbol Namespaces, External SVGs & Strict Doctests
 
+*Tracked at [`DyadLang/DyadIssues#56`](https://github.com/DyadLang/DyadIssues/issues/56).*
+
 ### Problem Observed
-Auditing `dyad document` across 14 packages surfaced three systematic documentation failures:
-- **Self-referential parameter cycles (12+ components across `FIRFilterComponents`, `HybridTransmission`, `PassiveSuspension`, `SatelliteGNC`, `MakieWebinar`)**: Generated examples write `@variables T_inf ...; Hello(T_inf=T_inf, ...)`, creating cyclic `ParameterBindingsGraph` errors when constructors call `__dyad_seed_parameter!`.
-- **Inline SVG bloat**: `dyad document FrictionBrakeDemo` inlines the `731.7 KiB` `brake_caliper.svg` directly into Markdown, tripping `Documenter.HTML()`'s `200 KiB` threshold (`HTMLSizeThresholdError`).
-- **Silent broken examples**: `:example_block` is grouped into `warnonly`, allowing CI to exit `0` even when generated documentation blocks throw exceptions.
+Three recurring failure modes appear in generated documentation pipelines:
+1. Generated behavior probes emit self-referential `p = p` (`T_inf = T_inf`) parameter bindings that trigger `ParameterBindingsGraph` cycle errors in `ModelingToolkit`.
+2. Inlining rendered multi-domain component SVGs (often `>300–700 KiB`) into HTML trips Documenter's `200 KiB` `size_threshold` (`HTMLSizeThresholdError`).
+3. Grouping `:example_block` under `warnonly` lets broken `@example` blocks pass CI silently.
 
 ### Proposal
-1. Prefix symbolic probing variables in generated docs (`@variables __sym_T_inf` or numeric defaults `Hello()`) so caller namespaces never alias parameter symbols.
-2. Emit `<img src="assets/...">` relative references automatically whenever an SVG asset exceeds `32 KiB`, keeping every generated page under `Documenter`'s `200 KiB` default without waiving the limit.
-3. Make `:example_block` failures fatal by default in `dyad document --check`.
+1. Prefix generated probe bindings (e.g. `__default_T_inf`) or use literal defaults so caller namespaces never alias parameter symbols.
+2. Externalize component SVGs into `assets/diagrams/<Component>.svg` via `<img>` links (at minimum when `>32 KiB`, or unconditionally).
+3. Remove `:example_block` from `warnonly` by default (or provide `--strict`).
 
 ---
 
-## DIP-003: Standardize Smooth & Balanced-Ternary Regime Intrinsics
+## DIP-003: Standard Smooth & Balanced-Ternary Regime Intrinsics
+
+*Tracked at [`DyadLang/DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57).*
 
 ### Problem Observed
-Real models (e.g., `FrictionBrake.dyad`, `Driver.dyad`, thermostats, thruster deadbands) frequently reach for discontinuous `sign(ω)`, `abs(ω)`, and `ifelse(e > 0, e, 0)`:
-- Zero-crossing at `ω = 0` triggers stiffness/event chatter and breaks `ForwardDiff` dual derivatives.
-- Yet ad-hoc hand-rolled `tanh(...)` workarounds scatter magic constants across components and obscure controller intent.
+Dry friction, check valves, and deadband controllers written with raw `sign(ω)` or `abs(x)` suffer adaptive step-size chatter around zero crossings and zero/undefined derivatives under `ForwardDiff.Dual` calibration.
 
 ### Proposal
-Provide first-class built-in `.dyad` intrinsics with clean analytic `ForwardDiff` & `Symbolics` derivatives:
-- `reg_sign(x, eps = 0.05) = tanh(x / eps)`
-- `reg_abs(x, eps = 0.05) = x * tanh(x / eps)`
-- `trit_gate(x, deadband = 0.8, steepness = 0.25) = 0.5 * (tanh((x - deadband)/steepness) + tanh((x + deadband)/steepness))` (smooth Kleene balanced-ternary `{-1, 0, +1}` regime selector matching `Driver` / bang-coast-bang controllers).
-- Compiler diagnostic `DIP003` emits a warning whenever raw `sign`/`abs`/`ifelse` appears directly inside `relations` alongside `der(...)`.
+Standardize smooth differentiable intrinsics alongside an optional deadband selector:
+- **`reg_sign(x, eps = 0.05) = x / sqrt(x^2 + eps^2)`** — algebraic $C^\infty$ regularized sign (free of `tanh` overflow on large tangent perturbations; `reg_sign(0, eps) == 0`).
+- **`reg_abs(x, eps = 0.05) = sqrt(x^2 + eps^2) - eps`** — strictly convex $C^\infty$ regularized magnitude (`reg_abs(0, eps) == 0`).
+- **`trit_gate(x, deadband = 0.8, steepness = 0.25)`** $\in (-1, +1)$ — smooth Kleene balanced-ternary selector making coast/standstill (`0`) a first-class explicit regime.
+- Compiler lint `DIP003` warns when raw `sign`/`abs`/`ifelse` appears directly alongside `der(...)` in differential equations.
 
 ---
 
-## DIP-004: Static Physical Conservation & Dual-Port Dimensional Checking (`@conserves`)
-
-### Problem Observed
-Acausal connectors derive their power from Emmy Noether's seam law (`potential` equalized across nodes, `flow` summing to zero). Today, connector authors must remember by convention that conjugate pairs (`v` & `i`, `omega` & `tau`, `T` & `Q_flow`) represent consistent effort/flow duals, and power-sign conventions (`+` into component vs `+` out) vary silently across third-party libraries.
+## DIP-004: Static Physical Conservation & Dual-Port Annotations (`@conserves`)
 
 ### Proposal
-Introduce optional conjugate metadata on `connector` blocks:
+Allow optional effort/flow bilinear metadata directly inside `connector` declarations:
 ```dyad
 connector ElectricalPin
   potential v::Voltage
@@ -86,59 +80,54 @@ connector ElectricalPin
   @conserves power = v * i
 end
 ```
-Enable static graph checks verifying:
-1. Dimensional compatibility of every `@conserves` bilinear product across connected ports.
-2. Zero net boundary source/sink imbalance on closed autonomous subsystems (modulo declared thermal/electrical losses).
+This lets static checkers verify consistent effort/flow units and closed-seam power balance before solving.
 
 ---
 
-## DIP-005: First-Class Calibration & UDE Stationarity Acceptance Gates
+## DIP-005: Calibration Stationarity & Active-Bound Acceptance Gates
+
+*Tracked at [`DyadLang/DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58).*
 
 ### Problem Observed
-Across `QuarterTruckSciML`, `DrivelineSciML`, and `MotorTemperatureSciML`, optimizers hitting `MaxIters` or function-value stops (`ftol`) or active parameter bounds (`gamma` pinned on lower bound with `11.27%` bias) occasionally returned nominal "success" statuses without physical convergence, risking invalid weight exports.
+Box-constrained optimizers hitting iteration caps or lower/upper bounds can still report convergence while residual gradients remain large.
 
 ### Proposal
-Extend `CalibrationAnalysis` and UDE training specs with mandatory declarative acceptance gates:
+Add declarative acceptance properties to calibration analyses:
 ```dyad
-acceptance {
-  require_retcode = ["Success", "SOLVE_SUCCEEDED"]
-  grad_norm_max = 1e-8
-  reject_active_bounds = true
-  heldout_rms_max = 0.2
-}
+grad_norm_max = 1e-4
+reject_active_bounds = true
+heldout_rms_max = 0.2
 ```
-Failing any acceptance gate marks artifacts `diagnostic_only` and refuses weight export by default (`export_weights = false` unless `--allow-unconverged`).
+Failing any gate marks artifacts diagnostic-only (`accepted = false`) instead of silently exporting invalid parameters. Prototype: `calibrate_cooling_parameter` in [`src/Showcases.jl`](../src/Showcases.jl) and [`lesson_04.jl`](../curriculum/04_analyses_autodiff_calibration/lesson_04.jl).
 
 ---
 
-## DIP-006: Open Lowering & Sovereign Codegen (`--target=rust-zero-float`, `mtk-open`, `c99`)
+## DIP-006: Explicit Clocked ↔ Continuous ZOH Bridge Contracts
 
-### Problem Observed
-Many industrial and edge systems (bare-metal ARM64 microcontrollers, Android NDK engines compiled with `#![deny(clippy::float_arithmetic)]`, deterministic flight/vehicle loops) cannot embed a Julia runtime or IEEE-754 floating-point drift, while academic teams need pure MIT `ModelingToolkit` lowering without closed-registry dependencies.
+*Tracked at [`DyadLang/DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58) (related context: `#54`).*
 
 ### Proposal
-Standardize three first-class lowering targets in `dyad compile`:
-1. `--target=mtk-open`: pure open-source `ModelingToolkit.System` Julia code with zero proprietary runtime shims.
-2. `--target=c99-iso26262`: self-contained allocation-free MISRA/ISO-friendly C99 step function (`Symbolics.CTarget` hardened).
-3. `--target=rust-zero-float`: deterministic fixed-point (`Q16.16` `i64`/`i128` and exact `RationalPQ`) Rust module passing `#![deny(clippy::float_arithmetic)]` out of the box (demonstrated in `emit_rust_fixed_q16_kernel`).
+Require explicit typed `SampleHold(dt, phase_offset)` / `ZeroOrderHold(dt)` boundaries when discrete clocked blocks drive continuous acausal plants, so solvers schedule exact discontinuities (`tstops`) without collapsing multistep order across zero-order-hold transitions. Prototype: `simulate_clocked_zoh_bridge_mtk` in [`src/Showcases.jl`](../src/Showcases.jl).
 
 ---
 
-## DIP-007: Explicit Multi-Rate Clocked ↔ Continuous Bridge Contracts
+## DIP-007: Deterministic Embedded C99 & `#![no_std]` Fixed-Point Rust Codegen
 
-### Problem Observed
-In `FIRFilterComponents`, clocked discrete filters and continuous `Sine`/`Integrator` blocks meet through `PeriodicClock` and `Sampler`, yet phase offsets, zero-order-hold persistence vs impulse sampling, and `ForwardDiff` interaction across clock boundaries remain implicit in lowered callback hooks.
+*Tracked at [`DyadLang/DyadIssues#58`](https://github.com/DyadLang/DyadIssues/issues/58).*
 
 ### Proposal
-Make discrete-continuous domain crossings explicit via typed bridge components (`SampleHold(dt, phase_offset)` and `ZeroOrderHold(dt)`) carrying static rate annotations, enabling exact piecewise-smooth sensitivity analysis and deterministic FPGA/bare-metal timer codegen.
+Support first-class flattened deployment targets alongside `ModelingToolkit`:
+1. **`--target=c99`**: allocation-free MISRA/ISO-friendly C99 step kernels.
+2. **`--target=rust-zero-float`**: deterministic `#![no_std]` signed **`Q16.16`** integer step functions (`#![deny(clippy::float_arithmetic)]`) for FPU-less microcontrollers and bit-exact edge loops.
+
+Prototypes: `emit_rust_fixed_q16_kernel`, `simulate_q16_euler`, and `emit_brake_c_kernel` demonstrated in [`lesson_06.jl`](../curriculum/06_sovereign_c99_and_rust_codegen/lesson_06.jl).
 
 ---
 
-## DIP-008: `.dyad.layout.json` Separation & Structured JSON Compiler Diagnostics
+## DIP-008: Optional `.dyad.layout.json` Sidecars & `dyad check --json`
 
-### Problem Observed
-In real `.dyad` files (`FrictionBrake.dyad`, `Driver.dyad`, `firfilter.dyad`), `50%–80%` of lines consist of inline `metadata { "_links": { "id9": { "edges": [{"x": 561, "y": 500}] } } }` GUI coordinates and `^{...}` hashes interleaved with physics equations. For LLM coding agents and human code reviewers alike, moving one block on a canvas generates hundreds of lines of noisy git diffs.
+*Tracked at [`DyadLang/DyadIssues#57`](https://github.com/DyadLang/DyadIssues/issues/57).*
 
 ### Proposal
-1. Automatically store pure visual geometry (`icon` placement, splines, canvas zoom) in sibling `<Component>.dyad.layout.json` files while keeping `.dyad` 100% pure behavioral physics + docstrings!
-2. Provide `dyad check --json` emitting structured machine-readable diagnostics (`code`, `severity`, `file`, `line`, `subject`, `fix_hint`) so autonomous agents can repair equations deterministically in a single edit pass.
+1. Store visual schematic coordinates (`placement`, edge splines, zoom) in an optional sibling `<Model>.dyad.layout.json` file so `.dyad` diffs stay focused purely on physics and topology (demonstrated in [`rc_thermal_chain.dyad.layout.json`](../curriculum/02_components_and_composition/rc_thermal_chain.dyad.layout.json)).
+2. Provide `dyad check --json` emitting structured machine-readable diagnostics (prototyped by `lint_dyad_json`).

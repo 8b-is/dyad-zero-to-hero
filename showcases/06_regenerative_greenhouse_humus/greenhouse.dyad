@@ -1,14 +1,25 @@
-component GaiaGreenhouseAquaponics
+# Showcase 06: Coupled Greenhouse Microclimate + Living-Root Humus Balance
+
+component GreenhouseAquaponics
   parameter C_gh::Real = 24.0
   parameter G_env::Real = 0.85
+  parameter alpha_photo::Real = 0.042
+  parameter beta_char::Real = 0.008
   variable T_gh::Real
   variable H_maom::Real
   variable C_char::Real
+  variable C_labile::Real
+  variable R_recalc::Real
+  variable thermal_act::Real
 relations
   initial T_gh = 293.0
   initial H_maom = 1.8
-  initial C_char = 0.9
-  der(T_gh) = (8.5 - G_env * (T_gh - 289.0)) / C_gh
-  der(H_maom) = 0.042 + 0.008 * C_char - 0.0025 * H_maom
+  initial C_char = 0.90
+  initial C_labile = 1.35
+  thermal_act = max(0.3, min(1.5, 1.0 + 0.04 * (T_gh - 294.0)))
+  R_recalc = (H_maom + C_char) / (C_labile + H_maom + C_char)
+  der(T_gh) = (8.5 + 3.0 * sin(2 * pi * t / 30.0) - G_env * (T_gh - 289.0)) / C_gh
+  der(H_maom) = alpha_photo * thermal_act + beta_char * C_char - 0.0025 * H_maom
   der(C_char) = -0.0001 * C_char + 0.0022
+  der(C_labile) = 0.011 * thermal_act - 0.055 * C_labile
 end

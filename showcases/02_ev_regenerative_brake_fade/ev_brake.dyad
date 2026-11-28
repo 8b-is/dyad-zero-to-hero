@@ -1,11 +1,23 @@
+# Showcase 02: Smooth Thermal-Mechanical Friction Brake Fade (DIP-003 + ForwardDiff)
+
 component EVRegenFrictionBrake
-  parameter f_partition::Real = 0.6
+  parameter J_eff::Real = 52.5
+  parameter C_disk::Real = 2500.0
+  parameter G_cool::Real = 22.0
+  parameter T_amb::Real = 293.15
+  parameter mu_0::Real = 0.42
   parameter alpha_T::Real = 0.0005
   parameter omega_eps::Real = 0.5
+  parameter brake_cmd::Real = 0.75
   variable omega::Real
-  variable tau::Real
+  variable T_disk::Real
+  variable mu::Real
+  variable tau_brake::Real
 relations
-  initial omega = 1.0
-  tau = reg_sign(omega, omega_eps) * 120.0
-  der(omega) = -0.02 * tau
+  initial omega = 45.0
+  initial T_disk = 293.15
+  mu = mu_0 * (1.0 - alpha_T * (T_disk - T_amb))
+  tau_brake = reg_sign(omega, omega_eps) * mu * brake_cmd * 1800.0
+  J_eff * der(omega) = -tau_brake
+  C_disk * der(T_disk) = tau_brake * omega - G_cool * (T_disk - T_amb)
 end

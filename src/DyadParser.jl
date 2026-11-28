@@ -15,29 +15,34 @@ export DyadAnalysisAST,
     compile_dyad_to_mtk,
     emit_rust_fixed_q16_kernel,
     lint_dyad,
+    lint_dyad_json,
+    load_dyad_with_layout,
     parse_dyad,
     reg_abs,
     reg_sign,
+    simulate_q16_euler,
     trit_gate
 
 """
-    reg_sign(x, eps=0.5)
+    reg_sign(x, eps=0.05)
 
-Smooth `C^infinity` replacement for discontinuous `sign(x)` that avoids zero-crossing solver chatter.
+Smooth `C^infinity` algebraic approximation `x / sqrt(x^2 + eps^2)` to discontinuous `sign(x)`.
+Avoids zero-crossing solver chatter and remains overflow-free under `ForwardDiff.Dual` perturbation.
 """
-reg_sign(x, eps=0.5) = tanh(x / eps)
+reg_sign(x, eps=0.05) = x / sqrt(x^2 + eps^2)
 
 """
-    reg_abs(x, eps=0.5)
+    reg_abs(x, eps=0.05)
 
-Smooth `C^infinity` replacement for `abs(x)` preserving exact asymptotes for `|x| >> eps`.
+Smooth strictly convex `C^infinity` approximation `sqrt(x^2 + eps^2) - eps` to `abs(x)`.
+Satisfies `reg_abs(0, eps) == 0` and converges uniformly to `|x|` as `eps -> 0`.
 """
-reg_abs(x, eps=0.5) = x * tanh(x / eps)
+reg_abs(x, eps=0.05) = sqrt(x^2 + eps^2) - eps
 
 """
     trit_gate(x, deadband=0.8, steepness=0.25)
 
-Smooth balanced-ternary regime selector transitioning across `{-1, 0, +1}` with configurable deadband.
+Smooth balanced-ternary regime selector transitioning across `{-1, 0, +1}` with explicit deadband.
 """
 trit_gate(x, deadband=0.8, steepness=0.25) =
     0.5 * (tanh((x - deadband) / steepness) + tanh((x + deadband) / steepness))
@@ -46,6 +51,7 @@ struct DyadConnectorAST
     name::Symbol
     potentials::Vector{Symbol}
     flows::Vector{Symbol}
+    conserves_expr::Union{Nothing,String}
 end
 
 struct DyadParamAST
@@ -82,6 +88,7 @@ struct DyadAnalysisAST
     parent::Symbol
     model_expr::Union{Nothing,String}
     params::Vector{DyadParamAST}
+    properties::Dict{Symbol,String}
 end
 
 struct DyadModuleAST
@@ -187,7 +194,8 @@ end
 """
     parse_dyad(src::AbstractString) -> DyadModuleAST
 
-Parse a clean declarative subset of `.dyad` connectors, components, and analyses.
+Parse a clean declarative subset of `.dyad` connectors (including optional `@conserves`),
+hierarchical components, and analyses.
 """
 function parse_dyad(src::AbstractString)::DyadModuleAST
     connectors = DyadConnectorAST[]
@@ -207,6 +215,7 @@ function parse_dyad(src::AbstractString)::DyadModuleAST
             cname = Symbol(m.captures[1])
             pots = Symbol[]
             flows = Symbol[]
+            conserves_expr = nothing
             i += 1
             while i <= n
                 ln = _strip_trailing_meta(_strip_comment(lines[i]))
@@ -215,10 +224,12 @@ function parse_dyad(src::AbstractString)::DyadModuleAST
                     push!(pots, Symbol(pm.captures[1]))
                 elseif (fm = match(r"^flow\s+([A-Za-z_][A-Za-z0-9_]*)", ln)) !== nothing
                     push!(flows, Symbol(fm.captures[1]))
+                elseif (cm = match(r"^@conserves\s+(.+)$", ln)) !== nothing
+                    conserves_expr = String(strip(cm.captures[1]))
                 end
                 i += 1
             end
-            push!(connectors, DyadConnectorAST(cname, pots, flows))
+            push!(connectors, DyadConnectorAST(cname, pots, flows, conserves_expr))
         elseif (m = match(r"^component\s+([A-Za-z_][A-Za-z0-9_]*)\b", raw)) !== nothing
             cname = Symbol(m.captures[1])
             params = DyadParamAST[]
@@ -305,6 +316,7 @@ function parse_dyad(src::AbstractString)::DyadModuleAST
             parent = :TransientAnalysis
             model_expr = nothing
             params = DyadParamAST[]
+            props = Dict{Symbol,String}()
             i += 1
             while i <= n
                 ln = _strip_trailing_meta(_strip_comment(lines[i]))
@@ -326,10 +338,12 @@ function parse_dyad(src::AbstractString)::DyadModuleAST
                     ptype = pm.captures[3] === nothing ? "Real" : String(pm.captures[3])
                     def = pm.captures[4] === nothing ? nothing : String(strip(pm.captures[4]))
                     push!(params, DyadParamAST(pname, ptype, def, is_struct))
+                elseif (eq = _split_eq(ln)) !== nothing
+                    props[Symbol(eq[1])] = eq[2]
                 end
                 i += 1
             end
-            push!(analyses, DyadAnalysisAST(aname, parent, model_expr, params))
+            push!(analyses, DyadAnalysisAST(aname, parent, model_expr, params, props))
         end
         i += 1
     end
@@ -337,16 +351,43 @@ function parse_dyad(src::AbstractString)::DyadModuleAST
 end
 
 """
+    load_dyad_with_layout(dyad_path::AbstractString) -> NamedTuple
+
+Load a `.dyad` file alongside its optional `<stem>.dyad.layout.json` diagram sidecar (`DIP-008`).
+"""
+function load_dyad_with_layout(dyad_path::AbstractString)
+    src = read(dyad_path, String)
+    ast = parse_dyad(src)
+    layout_path = dyad_path * ".layout.json"
+    layout_json = isfile(layout_path) ? read(layout_path, String) : nothing
+    return (ast=ast, diags=lint_dyad(ast), layout_path=isfile(layout_path) ? layout_path : nothing, layout_json=layout_json)
+end
+
+"""
     lint_dyad(ast::DyadModuleAST) -> Vector{DyadDiagnostic}
 
 Run DIP-2026 static checks across parsed `.dyad` ASTs:
-- `DIP001`: `structural parameter` in analyses (preventing RC2 `UnionAll` symbolic lowering failure `#1958`)
-- `DIP003`: discontinuous `sign(...)`, `abs(...)`, `ifelse(...)` in physical equations (suggesting `reg_sign`/`reg_abs`/`trit_gate`)
+- `DIP001`: `structural parameter` non-Real/UnionAll risk in inherited `analysis` blocks
 - `DIP002`: cyclic self-referential parameter default (`p = p`)
-- `DIP005`: missing `initial` condition on differentiated state variable
+- `DIP003`: discontinuous `sign(...)`, `abs(...)`, `ifelse(...)` alongside `der(...)`
+- `DIP004`: unbalanced connector definitions (potential without flow or vice versa)
+- `DIP005`: missing `initial` / default on differential state variables, or calibration analyses without stationarity gates
 """
 function lint_dyad(ast::DyadModuleAST)::Vector{DyadDiagnostic}
     diags = DyadDiagnostic[]
+    for conn in ast.connectors
+        if isempty(conn.potentials) || isempty(conn.flows)
+            push!(
+                diags,
+                DyadDiagnostic(
+                    :warning,
+                    "DIP004",
+                    conn.name,
+                    "connector `$(conn.name)` should pair at least one `potential` and one `flow` variable",
+                ),
+            )
+        end
+    end
     for comp in ast.components
         for p in comp.params
             if p.default_expr !== nothing && strip(p.default_expr) == String(p.name)
@@ -406,13 +447,48 @@ function lint_dyad(ast::DyadModuleAST)::Vector{DyadDiagnostic}
                         :error,
                         "DIP001",
                         an.name,
-                        "structural dataset parameter `$(p.name)::$(p.typ)` requires structural preservation in IR (Dyad #1958)",
+                        "structural dataset parameter `$(p.name)::$(p.typ)` must remain structural across `extends $(an.parent)`",
                     ),
                 )
             end
         end
+        if occursin("Calibration", String(an.parent)) && !haskey(an.properties, :grad_norm_max)
+            push!(
+                diags,
+                DyadDiagnostic(
+                    :warning,
+                    "DIP005",
+                    an.name,
+                    "calibration analysis `$(an.name)` omits `grad_norm_max` stationarity acceptance gate",
+                ),
+            )
+        end
     end
     return diags
+end
+
+function _escape_json(s::AbstractString)::String
+    s = replace(s, "\\" => "\\\\")
+    s = replace(s, "\"" => "\\\"")
+    s = replace(s, "\n" => "\\n")
+    s = replace(s, "\r" => "\\r")
+    s = replace(s, "\t" => "\\t")
+    return s
+end
+
+"""
+    lint_dyad_json(ast::DyadModuleAST) -> String
+
+Serialize `lint_dyad(ast)` diagnostics into structured JSON for CI and editor integrations (`DIP-008`).
+"""
+function lint_dyad_json(ast::DyadModuleAST)::String
+    diags = lint_dyad(ast)
+    items = map(diags) do d
+        "{\"severity\":\"$(_escape_json(String(d.severity)))\",\"code\":\"$(_escape_json(d.code))\",\"subject\":\"$(_escape_json(String(d.subject)))\",\"message\":\"$(_escape_json(d.message))\"}"
+    end
+    err_count = count(d -> d.severity == :error, diags)
+    warn_count = count(d -> d.severity == :warning, diags)
+    return "{\"ok\":$(err_count == 0),\"errors\":$(err_count),\"warnings\":$(warn_count),\"diagnostics\":[$(join(items, ","))]}"
 end
 
 function _resolve_path(endpoint::AbstractString, env::Dict{Symbol,Any})
@@ -461,6 +537,10 @@ function _eval_ast(expr, env::Dict{Symbol,Any})
                 return exp(args[1])
             elseif op == :log
                 return log(args[1])
+            elseif op == :abs
+                return abs(args[1])
+            elseif op == :sign
+                return sign(args[1])
             elseif op == :min
                 return min(args[1], args[2])
             elseif op == :max
@@ -485,7 +565,7 @@ function _eval_ast(expr, env::Dict{Symbol,Any})
     error("unsupported Dyad expression AST: $(expr)")
 end
 
-function _builtin_connector_system(conn_ast::DyadConnectorAST; name::Symbol)
+@connector function _builtin_connector_system(conn_ast::DyadConnectorAST; name::Symbol)
     var_syms = Num[]
     for pot in conn_ast.potentials
         sym = only(@variables $(pot)(t))
@@ -500,34 +580,39 @@ end
 
 function _default_connectors()::Dict{Symbol,DyadConnectorAST}
     return Dict(
-        :HeatPort => DyadConnectorAST(:HeatPort, [:T], [:Q_flow]),
-        :Spline => DyadConnectorAST(:Spline, [:phi], [:tau]),
-        :SplinePort => DyadConnectorAST(:SplinePort, [:omega], [:tau]),
-        :ElectricalPin => DyadConnectorAST(:ElectricalPin, [:v], [:i]),
+        :HeatPort => DyadConnectorAST(:HeatPort, [:T], [:Q_flow], "T * Q_flow"),
+        :Spline => DyadConnectorAST(:Spline, [:phi], [:tau], "der(phi) * tau"),
+        :SplinePort => DyadConnectorAST(:SplinePort, [:omega], [:tau], "omega * tau"),
+        :MechShaftPort => DyadConnectorAST(:MechShaftPort, [:omega], [:tau], "omega * tau"),
+        :ElectricalPin => DyadConnectorAST(:ElectricalPin, [:v], [:i], "v * i"),
     )
 end
 
-"""
-    compile_dyad_to_mtk(ast::DyadModuleAST, comp_name::Symbol; name::Symbol=comp_name)
-
-Lower a parsed `.dyad` component into an `mtkcompile`-ready `ModelingToolkit.System`.
-"""
-function compile_dyad_to_mtk(
-    ast::DyadModuleAST, comp_name::Symbol; name::Symbol=comp_name
+function _compile_component_system(
+    comp::DyadComponentAST,
+    conn_map::Dict{Symbol,DyadConnectorAST},
+    comp_map::Dict{Symbol,DyadComponentAST};
+    name::Symbol=comp.name,
+    param_overrides::Dict{Symbol,String}=Dict{Symbol,String}(),
+    parent_env::Dict{Symbol,Any}=Dict{Symbol,Any}(),
+    simplify::Bool=true,
 )
-    idx = findfirst(c -> c.name == comp_name, ast.components)
-    idx === nothing && error("component $(comp_name) not found in AST")
-    comp = ast.components[idx]
-
-    conn_map = _default_connectors()
-    for c in ast.connectors
-        conn_map[c.name] = c
-    end
-
-    env = Dict{Symbol,Any}(:pi => Float64(pi))
+    env = Dict{Symbol,Any}(:pi => Float64(pi), :t => t)
     param_syms = Any[]
     for p in comp.params
-        val = p.default_expr === nothing ? 1.0 : parse(Float64, p.default_expr)
+        val = if haskey(param_overrides, p.name)
+            ov_str = param_overrides[p.name]
+            ov_env = isempty(parent_env) ? env : parent_env
+            try
+                _eval_ast(Meta.parse(ov_str), ov_env)
+            catch
+                parse(Float64, ov_str)
+            end
+        elseif p.default_expr !== nothing
+            _eval_ast(Meta.parse(p.default_expr), env)
+        else
+            1.0
+        end
         ps = only(@parameters $(p.name) = val)
         env[p.name] = ps
         push!(param_syms, ps)
@@ -554,10 +639,25 @@ function compile_dyad_to_mtk(
 
     subsystems = System[]
     for ch in comp.children
-        haskey(conn_map, ch.comp_type) || error("unknown child connector/component $(ch.comp_type)")
-        sub = _builtin_connector_system(conn_map[ch.comp_type]; name=ch.name)
-        env[ch.name] = sub
-        push!(subsystems, sub)
+        if haskey(conn_map, ch.comp_type)
+            sub = _builtin_connector_system(conn_map[ch.comp_type]; name=ch.name)
+            env[ch.name] = sub
+            push!(subsystems, sub)
+        elseif haskey(comp_map, ch.comp_type)
+            sub = _compile_component_system(
+                comp_map[ch.comp_type],
+                conn_map,
+                comp_map;
+                name=ch.name,
+                param_overrides=ch.overrides,
+                parent_env=env,
+                simplify=false,
+            )
+            env[ch.name] = sub
+            push!(subsystems, sub)
+        else
+            error("unknown child connector/component $(ch.comp_type)")
+        end
     end
 
     eqs = Equation[]
@@ -572,43 +672,66 @@ function compile_dyad_to_mtk(
     end
 
     sys = System(eqs, t, var_syms, param_syms; systems=subsystems, name=name)
-    return mtkcompile(sys)
+    return simplify ? mtkcompile(sys) : sys
 end
 
-function _expr_to_q16_rust(expr, state_set::Set{Symbol}, param_set::Set{Symbol})::String
+"""
+    compile_dyad_to_mtk(ast::DyadModuleAST, comp_name::Symbol; name::Symbol=comp_name, simplify::Bool=true)
+
+Lower a parsed `.dyad` component (including time `t` and hierarchical child components)
+into an `mtkcompile`-ready `ModelingToolkit.System`.
+"""
+function compile_dyad_to_mtk(
+    ast::DyadModuleAST, comp_name::Symbol; name::Symbol=comp_name, simplify::Bool=true
+)
+    conn_map = _default_connectors()
+    for c in ast.connectors
+        conn_map[c.name] = c
+    end
+    comp_map = Dict(c.name => c for c in ast.components)
+    haskey(comp_map, comp_name) || error("component $(comp_name) not found in AST")
+    return _compile_component_system(
+        comp_map[comp_name], conn_map, comp_map; name=name, simplify=simplify
+    )
+end
+
+function _expr_to_q16_rust(expr, sorted_states::Vector{Symbol}, sorted_params::Vector{Symbol})::String
     if expr isa Integer
         return "($(Int64(expr))i64 << 16)"
     elseif expr isa AbstractFloat
         scaled = round(Int64, Float64(expr) * 65536.0)
         return "$(scaled)i64"
     elseif expr isa Symbol
-        if expr in state_set
-            return "state[$(findfirst(==(expr), sort!(collect(state_set))) - 1)]"
-        elseif expr in param_set
-            return "params[$(findfirst(==(expr), sort!(collect(param_set))) - 1)]"
+        s_idx = findfirst(==(expr), sorted_states)
+        if s_idx !== nothing
+            return "state[$(s_idx - 1)]"
+        end
+        p_idx = findfirst(==(expr), sorted_params)
+        if p_idx !== nothing
+            return "params[$(p_idx - 1)]"
         end
         return String(expr)
     elseif expr isa Expr && expr.head == :call
         op = expr.args[1]
         args = expr.args[2:end]
         if op == :+
-            return "(" * join([_expr_to_q16_rust(a, state_set, param_set) for a in args], " + ") * ")"
+            return "(" * join([_expr_to_q16_rust(a, sorted_states, sorted_params) for a in args], " + ") * ")"
         elseif op == :-
             if length(args) == 1
-                return "(-" * _expr_to_q16_rust(args[1], state_set, param_set) * ")"
+                return "(-" * _expr_to_q16_rust(args[1], sorted_states, sorted_params) * ")"
             end
-            return "(" * _expr_to_q16_rust(args[1], state_set, param_set) * " - " *
-                   _expr_to_q16_rust(args[2], state_set, param_set) * ")"
+            return "(" * _expr_to_q16_rust(args[1], sorted_states, sorted_params) * " - " *
+                   _expr_to_q16_rust(args[2], sorted_states, sorted_params) * ")"
         elseif op == :*
-            acc = _expr_to_q16_rust(args[1], state_set, param_set)
+            acc = _expr_to_q16_rust(args[1], sorted_states, sorted_params)
             for a in args[2:end]
-                rhs = _expr_to_q16_rust(a, state_set, param_set)
+                rhs = _expr_to_q16_rust(a, sorted_states, sorted_params)
                 acc = "((((($acc) as i128) * (($rhs) as i128)) >> 16) as i64)"
             end
             return acc
         elseif op == :/
-            num = _expr_to_q16_rust(args[1], state_set, param_set)
-            den = _expr_to_q16_rust(args[2], state_set, param_set)
+            num = _expr_to_q16_rust(args[1], sorted_states, sorted_params)
+            den = _expr_to_q16_rust(args[2], sorted_states, sorted_params)
             return "((((($num) as i128) << 16) / (($den) as i128).max(1)) as i64)"
         end
     end
@@ -630,8 +753,6 @@ function emit_rust_fixed_q16_kernel(
 
     states = sort!([v.name for v in comp.vars])
     params = sort!([p.name for p in comp.params])
-    state_set = Set(states)
-    param_set = Set(params)
 
     der_lines = String[]
     for (lhs, rhs) in comp.equations
@@ -639,7 +760,7 @@ function emit_rust_fixed_q16_kernel(
         if dm !== nothing
             st = Symbol(dm.captures[1])
             s_idx = findfirst(==(st), states) - 1
-            rhs_q16 = _expr_to_q16_rust(Meta.parse(rhs), state_set, param_set)
+            rhs_q16 = _expr_to_q16_rust(Meta.parse(rhs), states, params)
             push!(
                 der_lines,
                 "    let d_$(st): i64 = $(rhs_q16);\n" *
@@ -654,7 +775,7 @@ function emit_rust_fixed_q16_kernel(
 
     return """
     // Auto-generated from Dyad component `$(comp_name)` — zero floating-point arithmetic.
-    // Compatible with `#![deny(clippy::float_arithmetic)]` (`dyad-mapping` Unit A).
+    // Compatible with `#![deny(clippy::float_arithmetic)]` (`no_std` / embedded targets).
     $(state_doc)
     $(param_doc)
     #[inline]
@@ -662,6 +783,36 @@ function emit_rust_fixed_q16_kernel(
     $(body)
     }
     """
+end
+
+"""
+    simulate_q16_euler(rhs_q16_fn, state0, params, dt, steps) -> Vector{Float64}
+
+Execute a pure integer `Q16.16` fixed-point Euler integration loop matching the generated
+Rust kernel semantics for host differential parity verification.
+"""
+function simulate_q16_euler(
+    rhs_q16_fn::Function,
+    state0::Vector{Float64},
+    params::Vector{Float64},
+    dt::Float64,
+    steps::Int,
+)::Vector{Vector{Float64}}
+    state_q16 = Int64[round(Int64, s * 65536.0) for s in state0]
+    params_q16 = Int64[round(Int64, p * 65536.0) for p in params]
+    dt_q16 = Int64(round(Int64, dt * 65536.0))
+
+    traj = Vector{Vector{Float64}}(undef, steps + 1)
+    traj[1] = Float64.(state_q16) ./ 65536.0
+    for k in 1:steps
+        d_q16::Vector{Int64} = rhs_q16_fn(state_q16, params_q16)
+        for j in eachindex(state_q16)
+            delta = Int64((Int128(d_q16[j]) * Int128(dt_q16)) >> 16)
+            state_q16[j] += delta
+        end
+        traj[k + 1] = Float64.(state_q16) ./ 65536.0
+    end
+    return traj
 end
 
 end # module DyadParser

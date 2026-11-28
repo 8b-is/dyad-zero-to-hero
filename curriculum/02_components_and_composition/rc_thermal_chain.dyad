@@ -1,18 +1,32 @@
-"Two-node thermal RC chain compiled cleanly via Open DyadParser -> ModelingToolkit"
-component RcThermalChain
+# Lesson 02: Hierarchical Two-Node Thermal RC Chain (n1 <-> n2 via HeatPort)
+
+component ThermalMassPrimary
   parameter C1::Real = 10.0
+  variable T1::Real
+  q_seam = HeatPort()
+relations
+  initial T1 = 340.0
+  q_seam.T = T1
+  C1 * der(T1) = q_seam.Q_flow
+end
+
+component ThermalMassSecondary
   parameter C2::Real = 25.0
   parameter G_link::Real = 1.6
   parameter G_amb::Real = 0.5
   parameter T_amb::Real = 290.0
-  variable T1::Real
   variable T2::Real
   q_seam = HeatPort()
 relations
-  initial T1 = 340.0
   initial T2 = 295.0
-  q_seam.T = T1
-  q_seam.Q_flow = G_link * (T1 - T2)
-  C1 * der(T1) = -q_seam.Q_flow
+  q_seam.Q_flow = G_link * (q_seam.T - T2)
   C2 * der(T2) = q_seam.Q_flow - G_amb * (T2 - T_amb)
+end
+
+"Two-node thermal RC chain compiled hierarchically via Open DyadParser -> ModelingToolkit"
+component RcThermalChain
+  n1 = ThermalMassPrimary()
+  n2 = ThermalMassSecondary()
+relations
+  connect(n1.q_seam, n2.q_seam)
 end

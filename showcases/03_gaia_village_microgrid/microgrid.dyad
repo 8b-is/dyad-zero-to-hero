@@ -1,8 +1,63 @@
-component GaiaSolarMicrogrid
-  solar_pin = ElectricalPin()
-  batt_pin = ElectricalPin()
-  load_pin = ElectricalPin()
-  batt_heat = HeatPort()
+# Showcase 03: Village DC Solar Microgrid with Coupled Electro-Thermal Conservation (DIP-004)
+
+connector ElectricalPin
+  potential v::Voltage
+  flow i::Current
+  @conserves power = v * i
+end
+
+connector ThermalPort
+  potential T::Temperature
+  flow Q_flow::HeatFlowRate
+  @conserves power = T * Q_flow
+end
+
+component SolarPanel
+  parameter I_sun::Real = 18.0
+  pin = ElectricalPin()
 relations
-  connect(solar_pin, batt_pin, load_pin)
+  pin.i = -I_sun * max(0.0, sin(pi * t / 12.0))
+end
+
+component BatteryUnit
+  parameter V_oc::Real = 24.0
+  parameter R_int::Real = 0.08
+  parameter Q_cap::Real = 120.0
+  parameter C_th::Real = 4200.0
+  variable soc::Real
+  variable T_bat::Real
+  pin = ElectricalPin()
+  heat = ThermalPort()
+relations
+  initial soc = 0.45
+  initial T_bat = 295.0
+  pin.i = (pin.v - V_oc * (0.9 + 0.15 * soc)) / R_int
+  der(soc) = pin.i / Q_cap
+  heat.T = T_bat
+  C_th * der(T_bat) = pin.i^2 * R_int + heat.Q_flow
+end
+
+component DcLoad
+  parameter P_load::Real = 140.0
+  pin = ElectricalPin()
+relations
+  pin.i = (P_load / 576.0) * pin.v
+end
+
+component AmbientConvection
+  parameter G_th::Real = 18.0
+  parameter T_amb::Real = 293.15
+  heat = ThermalPort()
+relations
+  heat.Q_flow = G_th * (heat.T - T_amb)
+end
+
+component VillageSolarMicrogrid
+  solar = SolarPanel()
+  battery = BatteryUnit()
+  load = DcLoad()
+  ambient = AmbientConvection()
+relations
+  connect(solar.pin, battery.pin, load.pin)
+  connect(battery.heat, ambient.heat)
 end

@@ -15,7 +15,9 @@ using .Showcases
 
 export BernoulliResidResult,
     BrakeTwinResult,
+    CalibrationAcceptanceGate,
     CardiovagalResult,
+    ClockedBridgeResult,
     DyadAnalysisAST,
     DyadChildAST,
     DyadComponentAST,
@@ -33,6 +35,7 @@ export BernoulliResidResult,
     brake_fade_gradients,
     build_friction_brake_system,
     build_ultra_humus_system,
+    calibrate_cooling_parameter,
     cardiovagal_hrv_sensitivity,
     compile_dyad_to_mtk,
     dyadic_orbit,
@@ -40,14 +43,18 @@ export BernoulliResidResult,
     emit_rust_fixed_q16_kernel,
     frobenius_perron_bernoulli_residual,
     lint_dyad,
+    lint_dyad_json,
+    load_dyad_with_layout,
     mem8_dispersion_sin2_half_omega,
     molloy_reed_kappa,
     parse_dyad,
     reg_abs,
     reg_sign,
     simulate_cardiovagal_breath_mtk,
+    simulate_clocked_zoh_bridge_mtk,
     simulate_friction_brake_mtk,
     simulate_greenhouse_aquaponics_mtk,
+    simulate_q16_euler,
     simulate_solar_house_mtk,
     simulate_solar_microgrid_mtk,
     simulate_spacecraft_reaction_wheel_mtk,
@@ -348,10 +355,13 @@ end
 function emit_brake_c_kernel()::String
     @variables T_disk T_pad omega brake
     @parameters mu_0 alpha_T T_ref F_norm_max R_eff N_surfaces N_wheels f_part
+    smooth_sign = x_over -> x_over / sqrt(x_over^2 + 0.5^2)
+    smooth_abs = sqrt(omega^2 + 0.5^2) - 0.5
     T_int = 0.5 * (T_disk + T_pad)
     mu = mu_0 * (1.0 - alpha_T * (T_int - T_ref))
     T_mag = mu * (brake * F_norm_max) * R_eff * N_surfaces * N_wheels
-    P_fric = T_mag * abs(omega)
+    _ = smooth_sign(omega)
+    P_fric = T_mag * smooth_abs
     q_disk = f_part * P_fric / N_wheels
     q_pad = (1.0 - f_part) * P_fric / N_wheels
     code = Symbolics.build_function(

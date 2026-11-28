@@ -1,16 +1,28 @@
-# Lesson 00: Causal Wiring vs Acausal Physical Seams
+# Lesson 00: True Acausal Port Seams (LumpedMass <-> AmbientSink via HeatPort)
 
-"Lumped passive cooling component with an exposed acausal HeatPort"
-component HelloCooling
-  parameter T_inf::Temperature = 300.0
-  parameter T0::Temperature = 325.0
+component LumpedMass
   parameter C_th::HeatCapacity = 1.2
-  parameter G_th::Real = 0.85
+  parameter T0::Temperature = 325.0
   variable T::Temperature
   port = HeatPort()
 relations
   initial T = T0
   port.T = T
-  port.Q_flow = G_th * (T - T_inf)
-  C_th * der(T) = -port.Q_flow
+  C_th * der(T) = port.Q_flow
+end
+
+component AmbientSink
+  parameter T_inf::Temperature = 300.0
+  parameter G_th::Real = 0.85
+  port = HeatPort()
+relations
+  port.Q_flow = G_th * (port.T - T_inf)
+end
+
+"Coupled passive cooling assembly built from two acausal components across a HeatPort seam"
+component HelloCooling
+  mass = LumpedMass()
+  ambient = AmbientSink()
+relations
+  connect(mass.port, ambient.port)
 end

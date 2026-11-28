@@ -1,9 +1,45 @@
-component SpacecraftReactionWheel
-  sat_shaft = SplinePort()
-  rw_shaft = SplinePort()
+# Showcase 04: Spacecraft Bus + Reaction Wheel Angular Momentum Seam (DIP-003 + DIP-004)
+
+connector MechShaftPort
+  potential omega::AngularVelocity
+  flow tau::Torque
+  @conserves power = omega * tau
+end
+
+component SatelliteBus
+  parameter I_sat::Real = 24.0
+  variable theta::Real
+  variable omega::Real
+  sh = MechShaftPort()
+relations
+  initial theta = 0.0
+  initial omega = 0.0
+  sh.omega = omega
+  der(theta) = omega
+  I_sat * der(omega) = sh.tau
+end
+
+component ReactionWheelUnit
+  parameter I_rw::Real = 0.08
+  parameter kp::Real = 1.8
+  parameter kd::Real = 6.5
+  parameter d_visc::Real = 0.002
+  parameter theta_ref::Real = 0.5
+  variable theta_in::Real
   variable omega_w::Real
+  variable tau_ctrl::Real
+  sh = MechShaftPort()
 relations
   initial omega_w = 0.0
-  connect(sat_shaft, rw_shaft)
-  der(omega_w) = -0.1 * reg_sign(omega_w, 0.2)
+  tau_ctrl = kp * (theta_ref - theta_in) - kd * sh.omega
+  sh.tau = -tau_ctrl
+  I_rw * der(omega_w) = tau_ctrl - d_visc * reg_sign(omega_w, 0.2) - 0.04 * trit_gate(omega_w, 120.0, 10.0)
+end
+
+component SpacecraftReactionWheel
+  bus = SatelliteBus()
+  wheel = ReactionWheelUnit()
+relations
+  connect(bus.sh, wheel.sh)
+  wheel.theta_in = bus.theta
 end

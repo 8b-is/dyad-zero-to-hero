@@ -1,0 +1,11 @@
+{
+  "schema": "dyad.layout.v1",
+  "component": "RcThermalChain",
+  "ports": {
+    "q_seam": { "x": 180, "y": 120, "side": "right" }
+  },
+  "annotations": {
+    "canvas": { "zoom": 1.0, "grid": 10 },
+    "note": "DIP-008: diagram coordinates isolated from behavioral .dyad equations"
+  }
+}

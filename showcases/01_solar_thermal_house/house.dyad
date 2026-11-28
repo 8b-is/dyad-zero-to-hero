@@ -1,16 +1,42 @@
-component SolarThermalHouse
+# Showcase 01: Multi-Zone Passive Solar House via Hierarchical ThermalPort Coupling
+
+connector ThermalPort
+  potential T::Temperature
+  flow Q_flow::HeatFlowRate
+  @conserves power = T * Q_flow
+end
+
+component RoomZone
   parameter C_air::Real = 8.0
-  parameter C_mass::Real = 36.0
   parameter G_wall::Real = 0.65
-  parameter G_rm::Real = 1.9
   parameter P_heat::Real = 28.0
   parameter T_set::Real = 295.15
   variable T_room::Real
-  variable T_mass::Real
-  port_room = HeatPort()
-  port_mass = HeatPort()
+  variable T_out::Real
+  variable u_trit::Real
+  heat = ThermalPort()
 relations
   initial T_room = 290.0
+  heat.T = T_room
+  T_out = 282.0 + 7.5 * sin(2 * pi * (t - 8.0) / 24.0)
+  u_trit = trit_gate(T_set - T_room, 0.8, 0.35)
+  C_air * der(T_room) = heat.Q_flow - G_wall * (T_room - T_out) + max(0.0, u_trit) * P_heat + 6.5 * max(0.0, sin(pi * t / 12.0))
+end
+
+component MasonryMass
+  parameter C_mass::Real = 36.0
+  parameter G_rm::Real = 1.9
+  variable T_mass::Real
+  heat = ThermalPort()
+relations
   initial T_mass = 291.0
-  connect(port_room, port_mass)
+  heat.Q_flow = G_rm * (heat.T - T_mass)
+  C_mass * der(T_mass) = heat.Q_flow + 4.0 * max(0.0, sin(pi * t / 12.0))
+end
+
+component SolarThermalHouse
+  room = RoomZone(T_set = 295.15)
+  masonry = MasonryMass()
+relations
+  connect(room.heat, masonry.heat)
 end

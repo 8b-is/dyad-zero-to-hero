@@ -19,5 +19,8 @@ jobs:
       - name: Smoke check curriculum and showcases
         run: |
           julia --project=. curriculum/00_why_acausal/lesson_00.jl
-          julia --project=. curriculum/03_hybrid_regimes_and_ternary_control/lesson_03.jl
+          julia --project=. curriculum/02_components_and_composition/lesson_02.jl
+          julia --project=. curriculum/04_analyses_autodiff_calibration/lesson_04.jl
+          julia --project=. curriculum/06_sovereign_c99_and_rust_codegen/lesson_06.jl
+          julia --project=. showcases/04_spacecraft_reaction_wheel/run.jl
           julia --project=. showcases/05_mindful_cardiovagal_hrv/run.jl
