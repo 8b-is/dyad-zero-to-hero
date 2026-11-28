@@ -1,0 +1,8 @@
+component GaiaSolarMicrogrid
+  solar_pin = ElectricalPin()
+  batt_pin = ElectricalPin()
+  load_pin = ElectricalPin()
+  batt_heat = HeatPort()
+relations
+  connect(solar_pin, batt_pin, load_pin)
+end

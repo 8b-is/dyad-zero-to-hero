@@ -1,0 +1,14 @@
+connector ElectricalPin
+  potential v::Voltage
+  flow i::Current
+end
+
+connector SplinePort
+  potential omega::AngularVelocity
+  flow tau::Torque
+end
+
+connector HeatPort
+  potential T::Temperature
+  flow Q_flow::HeatFlowRate
+end

@@ -1,0 +1,9 @@
+component SpacecraftReactionWheel
+  sat_shaft = SplinePort()
+  rw_shaft = SplinePort()
+  variable omega_w::Real
+relations
+  initial omega_w = 0.0
+  connect(sat_shaft, rw_shaft)
+  der(omega_w) = -0.1 * reg_sign(omega_w, 0.2)
+end

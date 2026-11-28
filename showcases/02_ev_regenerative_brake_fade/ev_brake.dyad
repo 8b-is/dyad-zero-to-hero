@@ -1,0 +1,11 @@
+component EVRegenFrictionBrake
+  parameter f_partition::Real = 0.6
+  parameter alpha_T::Real = 0.0005
+  parameter omega_eps::Real = 0.5
+  variable omega::Real
+  variable tau::Real
+relations
+  initial omega = 1.0
+  tau = reg_sign(omega, omega_eps) * 120.0
+  der(omega) = -0.02 * tau
+end

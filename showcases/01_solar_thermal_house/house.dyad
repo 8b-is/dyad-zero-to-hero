@@ -1,0 +1,16 @@
+component SolarThermalHouse
+  parameter C_air::Real = 8.0
+  parameter C_mass::Real = 36.0
+  parameter G_wall::Real = 0.65
+  parameter G_rm::Real = 1.9
+  parameter P_heat::Real = 28.0
+  parameter T_set::Real = 295.15
+  variable T_room::Real
+  variable T_mass::Real
+  port_room = HeatPort()
+  port_mass = HeatPort()
+relations
+  initial T_room = 290.0
+  initial T_mass = 291.0
+  connect(port_room, port_mass)
+end

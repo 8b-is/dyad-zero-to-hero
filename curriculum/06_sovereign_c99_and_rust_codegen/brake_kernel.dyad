@@ -1,0 +1,10 @@
+# Linearized thermal dissipation block lowered to C99 and zero-float Q16.16 Rust
+
+component SovereignThermalKernel
+  parameter k_cool::Real = 0.75
+  parameter T_amb::Real = 293.15
+  variable T_disk::Real
+relations
+  initial T_disk = 360.0
+  der(T_disk) = -k_cool * (T_disk - T_amb)
+end

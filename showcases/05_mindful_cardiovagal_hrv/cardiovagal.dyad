@@ -1,0 +1,22 @@
+# Inner Awareness Twin: Cardiopulmonary RSA at 0.1 Hz Yoga / Meditation Coherent Breathing
+component CardioVagalBreathSystem
+  parameter f_breath::Real = 0.1
+  parameter mindfulness::Real = 0.85
+  parameter sport::Real = 0.0
+  parameter hr_base::Real = 64.0
+  parameter tau_v::Real = 1.6
+  parameter tau_s::Real = 6.0
+  parameter tau_hr::Real = 1.2
+  variable breath_wave::Real
+  variable vagal::Real
+  variable symp::Real
+  variable hr::Real
+relations
+  initial vagal = 0.5
+  initial symp = 0.25
+  initial hr = 68.0
+  breath_wave = sin(2 * pi * f_breath * t)
+  der(vagal) = (0.35 + 0.55 * mindfulness + 0.25 * breath_wave - vagal) / tau_v
+  der(symp) = (0.15 + 0.85 * sport - 0.12 * mindfulness * vagal - symp) / tau_s
+  der(hr) = (hr_base + 48.0 * symp - 22.0 * vagal - hr) / tau_hr
+end

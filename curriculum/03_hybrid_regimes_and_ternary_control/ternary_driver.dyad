@@ -1,0 +1,22 @@
+# Contrast discontinuous legacy regime code (flagged by DIP-003) vs smooth ternary reg_sign/trit_gate
+
+component LegacyChatterDriver
+  variable w::Real = 1.0
+  variable tau::Real
+relations
+  tau = sign(w) * 12.0
+  der(w) = -tau
+end
+
+component SmoothTernaryRegime
+  parameter w_eps::Real = 0.25
+  parameter db::Real = 0.8
+  parameter k_p::Real = 2.0
+  variable v_err::Real = 4.0
+  variable u_trit::Real
+  variable s_fric::Real
+relations
+  u_trit = trit_gate(v_err, db, 0.25)
+  s_fric = reg_sign(v_err, w_eps)
+  der(v_err) = -k_p * u_trit - 0.1 * s_fric
+end

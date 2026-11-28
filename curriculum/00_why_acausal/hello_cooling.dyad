@@ -1,0 +1,16 @@
+# Lesson 00: Causal Wiring vs Acausal Physical Seams
+
+"Lumped passive cooling component with an exposed acausal HeatPort"
+component HelloCooling
+  parameter T_inf::Temperature = 300.0
+  parameter T0::Temperature = 325.0
+  parameter C_th::HeatCapacity = 1.2
+  parameter G_th::Real = 0.85
+  variable T::Temperature
+  port = HeatPort()
+relations
+  initial T = T0
+  port.T = T
+  port.Q_flow = G_th * (T - T_inf)
+  C_th * der(T) = -port.Q_flow
+end

@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+      - name: Smoke check curriculum and showcases
+        run: |
+          julia --project=. curriculum/00_why_acausal/lesson_00.jl
+          julia --project=. curriculum/03_hybrid_regimes_and_ternary_control/lesson_03.jl
+          julia --project=. showcases/05_mindful_cardiovagal_hrv/run.jl

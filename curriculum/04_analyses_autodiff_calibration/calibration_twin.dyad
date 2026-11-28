@@ -1,0 +1,6 @@
+# Demonstrates DIP-001 (structural dataset parameters) + ForwardDiff inverse sensitivities
+
+analysis CalibrationTwinSpec
+  extends CalibrationAnalysis
+  structural parameter data::DyadData.DyadTimeseries
+end
