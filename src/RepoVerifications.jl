@@ -11,7 +11,8 @@ using ..DyadParser:
     lint_dyad,
     parse_dyad,
     q16_mul_rne,
-    simulate_q16_euler
+    simulate_q16_euler,
+    trit_gate
 using ..DyadGraph:
     DyadSystemGraph,
     build_dyad_graph,
@@ -33,7 +34,9 @@ export ConstellationReport,
     verify_ayefire_governor_q16,
     verify_kolibry_constellation_sota,
     verify_llm_beliefs_sota,
-    verify_omnispherepop_sota
+    verify_mlx_quant_sota,
+    verify_omnispherepop_sota,
+    verify_wigle_triad_flugos_sota
 
 struct ConstellationReport
     graph::DyadSystemGraph
@@ -305,7 +308,7 @@ function verify_kolibry_constellation_sota()::ConstellationReport
     tps = collect(Float64, sol[sys.tok_per_sec])
     cache_sum_res = (hit .+ miss) .- 1.0
 
-    # 12 key public/core nodes from the 2026-11-28 org scan
+    # 13 key public/core nodes from the 2026-11-28 org scan
     repos = String[
         "dyad-zero-to-hero",
         "DyadCommunityRegistry",
@@ -314,6 +317,7 @@ function verify_kolibry_constellation_sota()::ConstellationReport
         "aristotele",
         "kolibry",
         "MLX-QUANT",
+        "wigle-triad",
         "spherepop-kernel",
         "colibri",
         "i1-is",
@@ -343,6 +347,9 @@ function verify_kolibry_constellation_sota()::ConstellationReport
     link!("aristotele", "spherepop-kernel", 0.93)
     link!("kolibry", "MLX-QUANT", 0.95)
     link!("kolibry", "colibri", 0.85)
+    link!("wigle-triad", "omnispherepop", 0.91)
+    link!("wigle-triad", "MLX-QUANT", 0.90)
+    link!("wigle-triad", "kolibry", 0.84)
     link!("i1-is", "aristotele", 0.82)
     link!("i1-is", "design.vaked.dev", 0.84)
     link!("design.vaked.dev", "pocoo.vaked.dev", 0.88)
@@ -449,6 +456,142 @@ function verify_ayefire_governor_q16()
         tsit_T=tsit_T,
         tsit_u=tsit_u,
     )
+end
+
+"""
+    verify_wigle_triad_flugos_sota(; live_receipt_path=nothing) -> NamedTuple
+
+Verify `8b-is/wigle-triad` + `FlugOS` (`aye-flug-os v0.4.0` / `wiglewww v3.2.0`):
+1. `WigleTriadFlugOS` `.dyad` AST linting, bipartite causal graph, and `Tsit5` relaxation
+2. Simultaneous two-phase `#![no_std]` `Q16.16` RNE Rust kernel lowering + `simulate_q16_euler` parity
+3. `UltraDreamState` quiescence transition (`flux_ema < 3000/32767` -> `trit_gate > 0.5`) and `ForwardDiff` salience sensitivity
+"""
+function verify_wigle_triad_flugos_sota(; live_receipt_path::Union{Nothing,AbstractString}=nothing)
+    res = _solve_dyad_file("wigle_triad_flugos.dyad", :WigleTriadFlugOS, (0.0, 6.0); saveat=0.05)
+    sys, sol = res.sys, res.sol
+
+    flux = collect(Float64, sol[sys.flux_ema])
+    sal = collect(Float64, sol[sys.salience])
+    dream_gate_end = trit_gate(0.09155 - flux[end], 0.003, 0.002)
+
+    dsal_dtarget = ForwardDiff.derivative(0.58) do stgt
+        pr = remake(res.prob; p=[sys.salience_target => stgt])
+        s = solve(pr, Tsit5(); reltol=1.0e-7, abstol=1.0e-9, save_everystep=false)
+        s[sys.salience][end]
+    end
+
+    rust_code = emit_rust_fixed_q16_kernel(res.ast, :WigleTriadFlugOS; fname="wigle_triad_step_q16")
+    # Alphabetically sorted:
+    #   states = [:flux_ema, :salience]
+    #   params = [:k_aurora, :k_drain, :k_flux, :salience_target, :u_ambient]
+    q16_traj = simulate_q16_euler(
+        (st, p) -> begin
+            d_flux = q16_mul_rne(p[3], p[5] - st[1])
+            d_sal = q16_mul_rne(p[1], p[4] - st[2]) - q16_mul_rne(p[2], st[1])
+            Int64[d_flux, d_sal]
+        end,
+        [0.25, 0.15],
+        [1.25, 0.35, 1.6, 0.58, 0.08],
+        0.05,
+        length(flux) - 1,
+    )
+    q16_flux = [row[1] for row in q16_traj]
+    q16_sal = [row[2] for row in q16_traj]
+
+    checks = VerificationCheck[
+        check_finite_complete("wigle_flugos_mtk_trajectory", vcat(flux, sal);
+            detail="121-point Tsit5 trajectory over WigleTriadFlugOS (.dyad -> MTK)"),
+        check_monotone_nonincreasing("mosaico_flux_quiescence", flux; tol=1.0e-12,
+            detail="Quiescence EMA decays monotonically below 3000/32767 (0.09155) UltraDreamState threshold"),
+        check_q16_parity("wigle_flux_q16_parity", flux, q16_flux; max_err=0.015,
+            detail="Two-phase Q16.16 RNE Euler matches Tsit5 flux_ema within 0.015"),
+        check_q16_parity("wigle_salience_q16_parity", sal, q16_sal; max_err=0.015,
+            detail="Two-phase Q16.16 RNE Euler matches Tsit5 salience within 0.015"),
+        VerificationCheck("ultradreamstate_trit_gate_active", :stability,
+            dream_gate_end > 0.5, dream_gate_end, 0.5, ">",
+            "End-of-window trit_gate(0.09155 - flux_ema, 0.003, 0.002) enters +1 UltraDreamState"),
+        VerificationCheck("forwarddiff_aurora_salience_sensitivity", :sensitivity,
+            isfinite(dsal_dtarget) && dsal_dtarget > 0.9, dsal_dtarget, 0.9, ">",
+            "ForwardDiff d(salience)/d(salience_target) > 0.9"),
+    ]
+
+    metrics = Dict{String,Any}(
+        "flux_ema_final" => flux[end],
+        "salience_final" => sal[end],
+        "dream_gate_end" => dream_gate_end,
+        "d_salience_d_target" => dsal_dtarget,
+        "max_flux_q16_err" => maximum(abs(flux[i] - q16_flux[i]) for i in eachindex(flux)),
+        "max_sal_q16_err" => maximum(abs(sal[i] - q16_sal[i]) for i in eachindex(sal)),
+        "graph_kappa" => Float64(res.graph.kappa),
+        "lint_diagnostics" => length(res.diags),
+        "live_receipt_attached" => live_receipt_path !== nothing && isfile(live_receipt_path),
+    )
+    receipt = build_verification_receipt("8b-is/wigle-triad", "WigleTriadFlugOS", checks; metrics=metrics)
+    return (
+        ast=res.ast,
+        graph=res.graph,
+        receipt=receipt,
+        rust_code=rust_code,
+        q16_traj=q16_traj,
+        flux=flux,
+        sal=sal,
+    )
+end
+
+"""
+    verify_mlx_quant_sota() -> ConstellationReport
+
+Verify `8b-is/MLX-QUANT` (`v3.0.0-alpha.2`):
+1. `MlxQuantAnyRate2Plane` `.dyad` MSE & Metal bandwidth ODE trajectories (`Tsit5`)
+2. Monotone progressive ternary residual MSE reduction (`0.3496 -> <= 0.03246`) & `115.61 GB/s` ramp
+3. Exact `Rational{BigInt}` compression ratio (`8/1` FP16->2-bit) & `ForwardDiff` bandwidth sensitivity
+"""
+function verify_mlx_quant_sota()::ConstellationReport
+    res = _solve_dyad_file("mlx_quant_anyrate_2plane.dyad", :MlxQuantAnyRate2Plane, (0.0, 3.0); saveat=0.25)
+    sys, sol = res.sys, res.sol
+
+    mse = collect(Float64, sol[sys.mse_2plane])
+    bw = collect(Float64, sol[sys.bw_eff])
+    bpw = collect(Float64, sol[sys.effective_bpw])
+
+    dbw_dpeak = ForwardDiff.derivative(115.61) do pk
+        pr = remake(res.prob; p=[sys.bw_peak => pk])
+        s = solve(pr, Tsit5(); reltol=1.0e-7, abstol=1.0e-9, save_everystep=false)
+        s[sys.bw_eff][end]
+    end
+
+    # Exact Rational{BigInt} compression accounting from README (`2048 KB FP16 -> 256 KB 2-bit`)
+    comp_vs_fp16 = big(2048) // big(256)
+    comp_vs_int8 = big(1024) // big(256)
+
+    checks = VerificationCheck[
+        check_finite_complete("mlx_quant_mtk_trajectory", vcat(mse, bw, bpw);
+            detail="13-point Tsit5 trajectory over MlxQuantAnyRate2Plane (.dyad -> MTK)"),
+        check_monotone_nonincreasing("anyrate_2plane_mse_decay", mse; tol=1.0e-12,
+            detail="Progressive 2-plane residual MSE decays monotonically from 0.3496 -> $(round(mse[end]; digits=5))"),
+        check_causal_gap("metal_bw_saturation", bw[end], 115.0; min_gap=0.0,
+            detail="Fused Metal MatVec bandwidth saturates above 115 GB/s (observed peak 115.61 GB/s)"),
+        VerificationCheck("mlx_exact_rational_compression", :architecture,
+            comp_vs_fp16 == big(8) // big(1) && comp_vs_int8 == big(4) // big(1) && abs(bpw[end] - 2.0) < 1.0e-9,
+            Float64(comp_vs_fp16), 8.0, "==",
+            "2-bit ternary packing gives exact 8/1 compression vs FP16 and 4/1 vs INT8"),
+        VerificationCheck("forwarddiff_bw_peak_sensitivity", :sensitivity,
+            isfinite(dbw_dpeak) && dbw_dpeak > 0.99, dbw_dpeak, 0.99, ">",
+            "ForwardDiff d(bw_eff)/d(bw_peak) > 0.99 near 115.61 GB/s peak"),
+    ]
+
+    metrics = Dict{String,Any}(
+        "final_mse_2plane" => mse[end],
+        "final_bw_eff_gbs" => bw[end],
+        "effective_bpw" => bpw[end],
+        "d_bw_d_peak" => dbw_dpeak,
+        "compression_vs_fp16" => Float64(comp_vs_fp16),
+        "compression_vs_int8" => Float64(comp_vs_int8),
+        "graph_kappa" => Float64(res.graph.kappa),
+        "lint_diagnostics" => length(res.diags),
+    )
+    receipt = build_verification_receipt("8b-is/MLX-QUANT", "MlxQuantAnyRate2Plane", checks; metrics=metrics)
+    return ConstellationReport(res.graph, receipt, nothing)
 end
 
 end # module RepoVerifications

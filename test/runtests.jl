@@ -285,5 +285,53 @@ using Test
                 @test parts == julia_last # 0 ULP exact match over 200 coupled steps!
             end
         end
+
+        # v0.2.1 SOTA Verifications: wigle-triad/FlugOS + MLX-QUANT + live rustc Q16.16 parity
+        wt = verify_wigle_triad_flugos_sota()
+        @test wt.receipt.all_passed
+        @test wt.receipt.metrics["dream_gate_end"] > 0.5
+        @test occursin("wigle_triad_step_q16", wt.rust_code)
+        @test occursin("let d_flux_ema", wt.rust_code)
+        @test occursin("let d_salience", wt.rust_code)
+
+        if Sys.which("rustc") !== nothing
+            mktempdir() do tmpd
+                driver_src = """
+                #![deny(warnings)]
+                $(wt.rust_code)
+
+                fn main() {
+                    let mut st: [i64; 2] = [
+                        (0.25_f64 * 65536.0).round() as i64,
+                        (0.15_f64 * 65536.0).round() as i64,
+                    ];
+                    let params: [i64; 5] = [
+                        (1.25_f64 * 65536.0).round() as i64,
+                        (0.35_f64 * 65536.0).round() as i64,
+                        (1.6_f64 * 65536.0).round() as i64,
+                        (0.58_f64 * 65536.0).round() as i64,
+                        (0.08_f64 * 65536.0).round() as i64,
+                    ];
+                    let dt_q16: i64 = (0.05_f64 * 65536.0).round() as i64;
+                    for _ in 0..120 {
+                        wigle_triad_step_q16(&mut st, &params, dt_q16);
+                    }
+                    println!("{},{}", st[0], st[1]);
+                }
+                """
+                rs_path = joinpath(tmpd, "wt_parity.rs")
+                bin_path = joinpath(tmpd, "wt_parity")
+                write(rs_path, driver_src)
+                run(`rustc --edition 2021 -O $(rs_path) -o $(bin_path)`)
+                out_str = strip(read(`$(bin_path)`, String))
+                parts = parse.(Int64, split(out_str, ','))
+                julia_last = round.(Int64, wt.q16_traj[end] .* 65536.0)
+                @test parts == julia_last # 0 ULP exact match over 120 coupled steps!
+            end
+        end
+
+        mq = verify_mlx_quant_sota()
+        @test mq.receipt.all_passed
+        @test mq.receipt.metrics["final_bw_eff_gbs"] > 115.0
     end
 end

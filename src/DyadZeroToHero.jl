@@ -98,7 +98,9 @@ export BeliefDatasetSummary,
     verify_kolibry_constellation_sota,
     verify_llm_beliefs_sota,
     verify_mem8_cfl_brillouin,
-    verify_omnispherepop_sota
+    verify_mlx_quant_sota,
+    verify_omnispherepop_sota,
+    verify_wigle_triad_flugos_sota
 
 struct DyadicOrbitResult
     x0::Rational{BigInt}

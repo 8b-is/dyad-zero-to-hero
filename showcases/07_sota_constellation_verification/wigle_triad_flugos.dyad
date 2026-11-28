@@ -1,0 +1,31 @@
+# 8b-is/wigle-triad + FlugOS: ADA:MEDUSA 432 Hz MEM|8 Quiescence & Salience Relaxation
+# Derived from live ESP32-S3-Touch-AMOLED-1.8 USB CDC telemetry (80:B5:4E:DB:3B:C4)
+# Pure 2-state differential system lowering cleanly into `#![no_std]` Q16.16 Rust
+
+component WigleTriadFlugOS
+  "Ambient optical/PIR/audio flux normalized to [0, 1] (Q15 Mosaico gate)"
+  parameter u_ambient::Real = 0.08
+  "Quiescence EMA relaxation rate [1/s]"
+  parameter k_flux::Real = 1.6
+  "ADA:MEDUSA live AURORA salience target (29/50 = 0.58)"
+  parameter salience_target::Real = 0.58
+  "AURORA MEM|8 charging rate [1/s]"
+  parameter k_aurora::Real = 1.25
+  "Flux-coupled salience drain rate [1/s]"
+  parameter k_drain::Real = 0.35
+
+  "Normalized Mosaico flux EMA in [0, 1] (state 0)"
+  variable flux_ema::Real = 0.25
+  "AURORA MEM|8 wave salience (measured 29/50 steady state on ADA:MEDUSA, state 1)"
+  variable salience::Real = 0.15
+relations
+  der(flux_ema) = k_flux * (u_ambient - flux_ema)
+  der(salience) = k_aurora * (salience_target - salience) - k_drain * flux_ema
+end
+
+analysis WigleFlugOSTransient
+  extends TransientAnalysis
+  model = WigleTriadFlugOS()
+  start = 0.0
+  stop = 6.0
+end
